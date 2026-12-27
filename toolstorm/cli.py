@@ -1,0 +1,115 @@
+"""Command line: ``toolstorm verify | stats | run | report | serve``."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+from collections import Counter
+from pathlib import Path
+
+from toolstorm.runner.agent import tool_params
+from toolstorm.runner.grid import Budget, load_results, pick_tasks, run_grid
+from toolstorm.runner.metrics import summary_table
+from toolstorm.runner.models import PRICES, Cassette, ClaudeClient, ModelClient, ReferenceClient
+from toolstorm.tasks import Task, load_tasks
+from toolstorm.tasks.verify import verify_all
+from toolstorm.tools import TIERS, build_catalog
+from toolstorm.tools.toolbox import Toolbox
+
+
+def _verify(_args: argparse.Namespace) -> int:
+    tasks = load_tasks()
+    problems = verify_all(tasks)
+    for p in problems:
+        print(f"{p.task_id}: {p.solution}: {p.message}")
+    print(f"{len(tasks)} tasks checked, {len(problems)} problems")
+    return 1 if problems else 0
+
+
+def _stats(_args: argparse.Namespace) -> int:
+    tasks = load_tasks()
+    print("Tasks:", dict(Counter(t.tier.value for t in tasks)), "total", len(tasks))
+    print("\nTools  Schema tokens per step, load-all (rough: characters / 4)")
+    for size in TIERS:
+        chars = len(json.dumps(tool_params(list(build_catalog(size).tools))))
+        print(f"{size:>5}  ~{chars // 4:,}")
+    return 0
+
+
+def _run(args: argparse.Namespace) -> int:
+    tasks = pick_tasks(load_tasks(), args.limit)
+    slug = f"{args.model}-{args.effort}"
+    out = args.out or Path("results") / f"load-all-{slug}.jsonl"
+    client_for = _client_factory(args, slug)
+    run_grid(tasks, client_for, args.tools, args.seeds, out, Budget(args.budget_usd))
+    print(f"\n{summary_table(load_results(out))}\n\nResults: {out}")
+    return 0
+
+
+def _client_factory(args: argparse.Namespace, slug: str):  # type: ignore[no-untyped-def]
+    if args.model == "reference":
+        return ReferenceClient
+    live = None if args.replay else ClaudeClient(args.model, args.effort)
+    cassette: ModelClient = Cassette(Path("recordings") / f"{slug}.jsonl", args.model, live)
+
+    def client_for(_task: Task) -> ModelClient:
+        return cassette
+
+    return client_for
+
+
+def _report(args: argparse.Namespace) -> int:
+    print(summary_table([r for path in args.files for r in load_results(path)]))
+    return 0
+
+
+def _serve(args: argparse.Namespace) -> int:
+    from toolstorm.tools.server import serve_stdio
+
+    task = next((t for t in load_tasks() if t.id == args.task), None)
+    if task is None:
+        raise SystemExit(f"unknown task: {args.task}")
+    asyncio.run(serve_stdio(Toolbox(task.new_world(), build_catalog(args.tools))))
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="toolstorm", description=__doc__)
+    commands = parser.add_subparsers(required=True)
+
+    verify = commands.add_parser("verify", help="check every task's checker")
+    verify.set_defaults(run=_verify)
+
+    stats = commands.add_parser("stats", help="show task and tool counts")
+    stats.set_defaults(run=_stats)
+
+    run = commands.add_parser("run", help="run the load-all baseline")
+    run.add_argument("--model", required=True, choices=["reference", *PRICES])
+    run.add_argument(
+        "--effort", default="medium", choices=["low", "medium", "high", "xhigh", "max"]
+    )
+    run.add_argument("--tools", type=int, nargs="+", default=[50], metavar="N")
+    run.add_argument("--seeds", type=int, default=1)
+    run.add_argument("--limit", type=int, help="run only this many tasks")
+    run.add_argument("--budget-usd", type=float, default=5.0, help="stop after spending this")
+    run.add_argument("--replay", action="store_true", help="use recordings only, no API calls")
+    run.add_argument("--out", type=Path)
+    run.set_defaults(run=_run)
+
+    report = commands.add_parser("report", help="summarize result files")
+    report.add_argument("files", type=Path, nargs="+")
+    report.set_defaults(run=_report)
+
+    serve = commands.add_parser("serve", help="serve the tools over MCP (stdio)")
+    serve.add_argument("--tools", type=int, default=50, metavar="N")
+    serve.add_argument("--task", default="find-labeled-issues-01", help="task whose world to load")
+    serve.set_defaults(run=_serve)
+
+    args = parser.parse_args(argv)
+    code: int = args.run(args)
+    return code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
