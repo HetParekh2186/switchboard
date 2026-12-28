@@ -138,7 +138,7 @@ Gate: Recall@10 of at least 95% at 1,000 tools.
       | 1,000 | **92.5%** | 82.8% | 33.3% |
 
       At 1,000 tools the router without the reranker gets 91.1% / 79.3%, and embedding-only
-      24.1% / 19.0%. All 50 misses at 1,000 tools are first uses, from 9 of the 12 templates, and
+      24.1% / 19.0%. All 50 misses at 1,000 tools are first uses, from 8 of the 12 templates, and
       45 of them are tools that read or search. In one task per template, the missed tool ranked
       between 11 and 15 in seven of nine cases, and 21 and 31 in the other two: tools for later
       steps and close relatives of tools already shown took the ten places.
