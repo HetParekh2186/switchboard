@@ -13,7 +13,7 @@ from toolstorm.runner.agent import tool_params
 from toolstorm.runner.grid import Budget, load_results, pick_tasks, run_grid
 from toolstorm.runner.metrics import summary_table
 from toolstorm.runner.models import PRICES, Cassette, ClaudeClient, ModelClient, ReferenceClient
-from toolstorm.tasks import Task, load_tasks
+from toolstorm.tasks import CATALOG_OF, Task, load_tasks
 from toolstorm.tasks.verify import verify_all
 from toolstorm.tools import SUITES, TIERS, build_catalog
 from toolstorm.tools.toolbox import Toolbox
@@ -23,7 +23,7 @@ RERANKER = Path("models/reranker")
 
 def _verify(args: argparse.Namespace) -> int:
     tasks = load_tasks(args.suite)
-    problems = verify_all(tasks, args.suite)
+    problems = verify_all(tasks, CATALOG_OF[args.suite])
     for p in problems:
         print(f"{p.task_id}: {p.solution}: {p.message}")
     print(f"{len(tasks)} tasks checked, {len(problems)} problems")
@@ -113,7 +113,7 @@ def _cards(args: argparse.Namespace) -> int:
 def _serve(args: argparse.Namespace) -> int:
     from toolstorm.tools.server import serve_stdio
 
-    task = next((t for s in SUITES for t in load_tasks(s) if t.id == args.task), None)
+    task = next((t for s in CATALOG_OF for t in load_tasks(s) if t.id == args.task), None)
     if task is None:
         raise SystemExit(f"unknown task: {args.task}")
     asyncio.run(serve_stdio(Toolbox(task.new_world(), build_catalog(args.tools, args.suite))))
@@ -170,7 +170,9 @@ def main(argv: list[str] | None = None) -> int:
     cards.add_argument("--budget-usd", type=float, default=1.0, help="never spend more than this")
     cards.set_defaults(run=_cards)
 
-    for command in (verify, stats, run, recall, cards, serve):
+    for command in (verify, run, recall):
+        command.add_argument("--suite", default="core", choices=list(CATALOG_OF))
+    for command in (stats, cards, serve):
         command.add_argument("--suite", default="core", choices=SUITES)
 
     args = parser.parse_args(argv)

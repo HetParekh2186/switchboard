@@ -74,12 +74,16 @@ def test_resolve_keeps_types_and_marks_missing_steps() -> None:
     assert resolve("${1.n}", results) == "<missing>"
 
 
-WRITES = [t for t in [*TASKS, *load_tasks("hard")] if any("content" in c.args for c in t.gold)]
+WRITES = [
+    t
+    for t in [*TASKS, *load_tasks("hard"), *load_tasks("hard-dev")]
+    if any("content" in c.args for c in t.gold)
+]
 
 
 @pytest.mark.parametrize("ending", ["", "\n"])
 def test_a_trailing_newline_never_decides_a_task(ending: str) -> None:
-    assert len(WRITES) == 47
+    assert len(WRITES) == 67
     for task in WRITES:
         gold = [
             replace(c, args={**c.args, "content": c.args["content"].rstrip("\n") + ending})

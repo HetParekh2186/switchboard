@@ -10,6 +10,7 @@ from pathlib import Path
 from toolstorm.runner.agent import LoadAll, run_agent
 from toolstorm.runner.metrics import Result, score
 from toolstorm.runner.models import PRICES, ModelClient, Reply, cost_usd
+from toolstorm.tasks import CATALOG_OF
 from toolstorm.tasks.spec import Task
 from toolstorm.tools.catalog import build_catalog
 
@@ -61,7 +62,7 @@ def run_grid(
     out.parent.mkdir(parents=True, exist_ok=True)
     for count in tool_counts:
         for seed in range(seeds):
-            catalog = build_catalog(count, suite).shuffled(seed)
+            catalog = build_catalog(count, CATALOG_OF[suite]).shuffled(seed)
             selector = LoadAll(catalog)
             for task in tasks:
                 client = client_for(task)

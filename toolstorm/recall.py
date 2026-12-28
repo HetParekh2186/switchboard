@@ -25,7 +25,7 @@ from switchboard.router import (
 )
 from switchboard.router.cards import ToolCard
 from switchboard.router.rerank import Reranker
-from toolstorm.tasks import Task, load_tasks
+from toolstorm.tasks import CATALOG_OF, Task, load_tasks
 from toolstorm.tasks.spec import resolve
 from toolstorm.tools.catalog import Catalog, build_catalog
 from toolstorm.tools.spec import ToolClass, ToolSpec
@@ -41,7 +41,10 @@ def tool_info(spec: ToolSpec) -> ToolInfo:
 
 @cache
 def split_of(template: str) -> str:
-    """Every other template of each suite, in order of definition, is for testing."""
+    """Every other template of each suite, in order of definition, is for testing. The extra
+    hard templates are all for development."""
+    if any(t.template == template for t in load_tasks("hard-dev")):
+        return "dev"
     for suite in ("core", "hard"):
         names = list(dict.fromkeys(t.template for t in load_tasks(suite)))
         if template in names:
@@ -190,7 +193,7 @@ def recall_table(
     ]
     lines = ["| " + " | ".join(columns) + " |", "|" + "---|" * len(columns)]
     for size in sizes:
-        catalog = build_catalog(size, suite).shuffled(0)
+        catalog = build_catalog(size, CATALOG_OF[suite]).shuffled(0)
         tools = [tool_info(s) for s in catalog.tools]
         embedder.embed([text for t in tools for text in (t.text, t.description)])
         for name, setup in setups().items():

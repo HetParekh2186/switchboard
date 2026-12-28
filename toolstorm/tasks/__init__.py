@@ -4,12 +4,22 @@ from __future__ import annotations
 
 import random
 
-import toolstorm.tasks.hard  # noqa: F401  (registers the hard templates)
+import toolstorm.tasks.hard
+import toolstorm.tasks.hard_dev  # noqa: F401  (both register their templates)
 from toolstorm.tasks.fixtures import make_world
 from toolstorm.tasks.spec import GoldCall, Task, TaskTier
-from toolstorm.tasks.templates import HARD_TEMPLATES, TEMPLATES, TemplateInfo
+from toolstorm.tasks.templates import (
+    HARD_DEV_TEMPLATES,
+    HARD_TEMPLATES,
+    TEMPLATES,
+    TemplateInfo,
+)
 
-__all__ = ["GoldCall", "Task", "TaskTier", "load_tasks"]
+__all__ = ["CATALOG_OF", "GoldCall", "Task", "TaskTier", "load_tasks"]
+
+_TEMPLATES = {"core": TEMPLATES, "hard": HARD_TEMPLATES, "hard-dev": HARD_DEV_TEMPLATES}
+CATALOG_OF = {"core": "core", "hard": "hard", "hard-dev": "hard"}
+"""The tool catalog each task set runs against."""
 
 
 def _instances(info: TemplateInfo) -> list[Task]:
@@ -42,5 +52,4 @@ def _instances(info: TemplateInfo) -> list[Task]:
 
 def load_tasks(suite: str = "core") -> list[Task]:
     """All tasks of a suite, identical on every machine."""
-    templates = {"core": TEMPLATES, "hard": HARD_TEMPLATES}[suite]
-    return [task for info in templates for task in _instances(info)]
+    return [task for info in _TEMPLATES[suite] for task in _instances(info)]

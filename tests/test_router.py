@@ -150,6 +150,13 @@ def test_splits_share_no_template() -> None:
     assert not dev & test and len(dev) == len(test) == 22
 
 
+def test_extra_hard_templates_are_for_dev_and_unknown_to_the_graph() -> None:
+    extra = load_tasks("hard-dev")
+    others = {t.template for s in ("core", "hard") for t in load_tasks(s)}
+    assert {split_of(t.template) for t in extra} == {"dev"}
+    assert not {t.template for t in extra} & others
+
+
 def test_moments_carry_the_history_so_far() -> None:
     task = next(t for t in load_tasks() if t.id == "find-labeled-issues-01")
     [only] = moments(task)  # submitting the answer is not a routing decision

@@ -49,6 +49,8 @@ class TemplateInfo:
 TEMPLATES: list[TemplateInfo] = []
 HARD_TEMPLATES: list[TemplateInfo] = []
 """Filled by ``hard.py``."""
+HARD_DEV_TEMPLATES: list[TemplateInfo] = []
+"""Filled by ``hard_dev.py``. For choosing router settings, never for reporting."""
 
 
 def template(
