@@ -7,14 +7,14 @@ The benchmark comes first, so every part of the runtime is measured from the day
 
 | Phase | What | Status |
 |---|---|---|
-| 1 | ToolStorm core: tools, 200 tasks, verified checkers, load-all baseline | Built; baseline not run yet |
+| 1 | ToolStorm core: tools, 200 tasks, verified checkers, load-all baseline | Built; first baseline run, hard suite not run yet |
 | 2 | Tool router: cards, hybrid retrieval, reranker, co-usage graph | Next |
 | 3 | Exactly-once executor and fault injector | |
 | 4 | Multi-agent task board: leases, fencing tokens, verifier | |
 | 5 | Context manager, 500+ tasks, three model families | |
 | 6 | Dataset, leaderboard, technical report | |
 
-There are no model results yet. Details and open work: [docs/roadmap.md](docs/roadmap.md).
+There are no publishable results yet: the first baseline is one seed on 32 tasks. Details and open work: [docs/roadmap.md](docs/roadmap.md).
 
 ## Quickstart
 
@@ -26,7 +26,8 @@ source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
 
 toolstorm stats                  # task and tool counts
-toolstorm verify                 # check all 200 checkers
+toolstorm verify                 # check all 200 core checkers
+toolstorm verify --suite hard    # check the 60 hard ones
 toolstorm run --model reference  # play the gold solutions through the runner
 pytest
 ```
@@ -41,7 +42,7 @@ ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.co
 toolstorm run --model claude-opus-5-6 --tools 50 --limit 32 --budget-usd 5
 ```
 
-Replies are recorded in `recordings/`, so `--replay` repeats a run without API calls.
+Add `--suite hard` for the hard suite. Replies are recorded in `recordings/`, so `--replay` repeats a run without API calls.
 
 ### Use the tools from an MCP client
 
@@ -58,12 +59,19 @@ claude mcp add toolstorm -- /absolute/path/to/.venv/bin/toolstorm serve --tools 
   Tiers of 50, 200, 500 and 1,000 tools each contain the one below.
 - **Tasks.** 80 single-call, 84 chain (3 to 8 calls) and 36 long-horizon (20+ calls) tasks,
   each with a gold sequence.
+- **Hard suite.** 60 more tasks (4 to 27 calls) where the agent has to find the rules in a file
+  or an inbox, treat items differently by condition, and leave some alone. Its 1,000+ tools don't
+  announce what is wrong with them: a tool may run in a sandbox or only check the request unless
+  a parameter says otherwise, return the first 3 rows, or do something close to the real thing,
+  like saving a draft. Every difference is stated in the description, the parameters or the result.
 - **Grading.** A checker looks only at the final state. It claims every change it expects, and
   any change left over (a duplicate, a post nobody asked for, a write to the wrong provider)
   fails the task.
+- **Selection and argument accuracy.** A call is credited if it has the same effect as a
+  reference step, in any order. Only steps that change something or submit an answer count.
 - **Verified checkers.** A task counts only if its checker accepts the reference solution and
-  rejects broken ones: each step skipped, sent to the wrong provider, repeated, or answered
-  wrongly.
+  rejects broken ones: each step skipped, sent to a look-alike or the wrong provider, repeated,
+  or answered wrongly.
 
 ## Layout
 

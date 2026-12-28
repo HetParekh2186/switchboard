@@ -22,6 +22,10 @@ jobs:
             run: pytest --cov=toolstorm --cov-report=term-missing --cov-fail-under=90
           - name: checkers verified
             run: toolstorm verify
+          - name: hard checkers verified
+            run: toolstorm verify --suite hard
+          - name: reference agent, hard suite
+            run: toolstorm run --model reference --suite hard --tools 50 1000
           - name: reference agent, 50 tools
             run: toolstorm run --model reference --tools 50
           - name: reference agent, 1000 tools
