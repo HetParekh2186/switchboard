@@ -174,7 +174,26 @@ Gate: Recall@10 of at least 95% at 1,000 tools.
       than test ones, most of all on first uses. p95 at 1,000 tools rose from 138 to 162 ms (core)
       and from 115 to 125 ms (hard).
 - [ ] Reranker under 100 ms at p95
-- [ ] `find_tools` fallback, and the router in the benchmark's runner
+- [x] `find_tools` fallback, and the router in the benchmark's runner (`toolstorm run --setup
+      switchboard`, or `embedding-only`). The first request lists the router's ten tools and
+      `find_tools`; tools picked later are appended in a system message and stay until the end of
+      the run. Changing the `tools` list instead would make Claude Opus 5.6 reject its own earlier
+      thinking and restart the prompt cache. So an agent sees more than ten tools in a long run,
+      and the recall numbers above, which count ten per step, are a lower bound for it.
+
+      Free check with the scripted reference agent at 1,000 tools, dev templates only:
+
+      | Set | Tasks done | Tools shown per run | Searches per run | Tokens per step | with load-all |
+      |---|---|---|---|---|---|
+      | core | 100 of 100 | 12.9 | 0.04 | ~2,000 | ~106,000 |
+      | hard | 30 of 30 | 15.6 | 0.20 | ~2,800 | ~108,000 |
+      | hard-dev | 60 of 60 | 14.3 | 0.27 | ~2,500 | ~108,000 |
+
+      This shows that the parts work together, not how a model does. The reference agent knows
+      which tool it needs and searches in the words of that tool's description. Tokens are
+      characters / 4 and leave out a model's own text and thinking. Embedding-only, which has no
+      `find_tools`, finishes 0 of 30 hard tasks. The request format is taken from the API docs and
+      hasn't been sent to the real API yet.
 - [ ] Hold out whole toolkits
 - [ ] Task success with the router against load-all
 

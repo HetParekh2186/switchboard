@@ -7,12 +7,12 @@ from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
 
-from toolstorm.runner.agent import LoadAll, run_agent
+from toolstorm.runner.agent import LoadAll, ToolSelector, run_agent
 from toolstorm.runner.metrics import Result, score
 from toolstorm.runner.models import PRICES, ModelClient, Reply, cost_usd
 from toolstorm.tasks import CATALOG_OF
 from toolstorm.tasks.spec import Task
-from toolstorm.tools.catalog import build_catalog
+from toolstorm.tools.catalog import Catalog, build_catalog
 
 
 class BudgetReached(Exception):
@@ -52,6 +52,7 @@ def run_grid(
     budget: Budget,
     log: Callable[[str], None] = print,
     suite: str = "core",
+    new_selector: Callable[[Catalog], ToolSelector] = LoadAll,
 ) -> list[Result]:
     """Append one line per finished run to ``out``, skipping runs already there.
 
@@ -63,7 +64,7 @@ def run_grid(
     for count in tool_counts:
         for seed in range(seeds):
             catalog = build_catalog(count, CATALOG_OF[suite]).shuffled(seed)
-            selector = LoadAll(catalog)
+            selector = new_selector(catalog)
             for task in tasks:
                 client = client_for(task)
                 model = client.name

@@ -6,19 +6,21 @@ import argparse
 import asyncio
 import json
 from collections import Counter
+from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
-from toolstorm.runner.agent import tool_params
+from toolstorm.runner.agent import LoadAll, ToolSelector, tool_params
 from toolstorm.runner.grid import Budget, load_results, pick_tasks, run_grid
 from toolstorm.runner.metrics import summary_table
 from toolstorm.runner.models import PRICES, Cassette, ClaudeClient, ModelClient, ReferenceClient
 from toolstorm.tasks import CATALOG_OF, Task, load_tasks
 from toolstorm.tasks.verify import verify_all
-from toolstorm.tools import SUITES, TIERS, build_catalog
+from toolstorm.tools import SUITES, TIERS, Catalog, build_catalog
 from toolstorm.tools.toolbox import Toolbox
 
 RERANKER = Path("models/reranker")
+SETUPS = ("load-all", "embedding-only", "switchboard")
 
 
 def _verify(args: argparse.Namespace) -> int:
@@ -41,15 +43,47 @@ def _stats(args: argparse.Namespace) -> int:
 
 
 def _run(args: argparse.Namespace) -> int:
-    tasks = pick_tasks(load_tasks(args.suite), args.limit)
+    tasks = load_tasks(args.suite)
+    if args.split:
+        from toolstorm.recall import split_of
+
+        tasks = [t for t in tasks if split_of(t.template) == args.split]
+    tasks = pick_tasks(tasks, args.limit)
     slug = f"{args.model}-{args.effort}"
     suite = "" if args.suite == "core" else f"{args.suite}-"
-    out = args.out or Path("results") / f"load-all-{suite}{slug}.jsonl"
+    out = args.out or Path("results") / f"{args.setup}-{suite}{slug}.jsonl"
     budget = Budget(float("inf") if args.replay else args.budget_usd)
     client_for = _client_factory(args, slug)
-    run_grid(tasks, client_for, args.tools, args.seeds, out, budget, suite=args.suite)
+    new_selector = _selector_factory(args)
+    run_grid(
+        tasks, client_for, args.tools, args.seeds, out, budget,
+        suite=args.suite, new_selector=new_selector,
+    )  # fmt: skip
     print(f"\n{summary_table(load_results(out))}\n\nResults: {out}")
     return 0
+
+
+def _selector_factory(args: argparse.Namespace) -> Callable[[Catalog], ToolSelector]:
+    if args.setup == "load-all":
+        return LoadAll
+    from switchboard.router import FastEmbedder, Router
+    from switchboard.router.rerank import OnnxReranker
+    from toolstorm.recall import setups, tool_info
+    from toolstorm.runner.routed import Routed
+
+    full = args.setup == "switchboard"
+    if full and not (args.reranker / "model.onnx").exists():
+        raise SystemExit(f"no reranker in {args.reranker}: make one with train-reranker")
+    setup = setups()["router" if full else "embedding-only"]
+    embedder = FastEmbedder()
+    reranker = OnnxReranker(args.reranker) if full else None
+
+    def new_selector(catalog: Catalog) -> ToolSelector:
+        tools = [tool_info(s) for s in catalog.tools]
+        router = Router(tools, embedder, setup.config, setup.graph, setup.cards, reranker)
+        return Routed(catalog, router, args.setup, search=full)
+
+    return new_selector
 
 
 def _client_factory(args: argparse.Namespace, slug: str):  # type: ignore[no-untyped-def]
@@ -130,12 +164,15 @@ def main(argv: list[str] | None = None) -> int:
     stats = commands.add_parser("stats", help="show task and tool counts")
     stats.set_defaults(run=_stats)
 
-    run = commands.add_parser("run", help="run the load-all baseline")
+    run = commands.add_parser("run", help="run an agent on the tasks")
     run.add_argument("--model", required=True, choices=["reference", *PRICES])
     run.add_argument(
         "--effort", default="medium", choices=["low", "medium", "high", "xhigh", "max"]
     )
+    run.add_argument("--setup", default="load-all", choices=SETUPS, help="who picks the tools")
     run.add_argument("--tools", type=int, nargs="+", default=[50], metavar="N")
+    run.add_argument("--split", choices=["dev", "test"], help="default: both")
+    run.add_argument("--reranker", type=Path, default=RERANKER, help="folder of the model")
     run.add_argument("--seeds", type=int, default=1)
     run.add_argument("--limit", type=int, help="run only this many tasks")
     run.add_argument("--budget-usd", type=float, default=5.0, help="stop after spending this")

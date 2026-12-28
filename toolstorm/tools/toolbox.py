@@ -56,6 +56,12 @@ class Toolbox:
         self.calls.append(record)
         return record
 
+    def refuse(self, name: str, args: dict[str, Any], reason: str) -> CallRecord:
+        """Log a call that must not run."""
+        record = CallRecord(name, args, False, {"error": f"{reason}: {name}"}, None)
+        self.calls.append(record)
+        return record
+
     def _dispatch(self, name: str, args: dict[str, Any]) -> CallRecord:
         spec = self.catalog.get(name)
         if name == SUBMIT_ANSWER:

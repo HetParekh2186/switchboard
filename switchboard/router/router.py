@@ -147,13 +147,29 @@ class Router:
             kept = known[: self.config.sticky]
             score = self._score(task, history)
             score = score - 10.0 * np.isin(self._plainest, self._plainest[kept])
+        order = self._order(score, task, history, kept)
+        return [self.tools[i] for i in (kept + order)[:k]]
+
+    def find(self, query: str, task: str = "") -> list[ToolInfo]:
+        """All tools that fit a search in the agent's own words, best first. If the query
+        names no server, only those that the task names are searched."""
+        if not self.config.search:
+            score = match = self._dense.scores([query])[0]
+        else:
+            named = self._named_servers(query) or self._named_servers(task)
+            match = self._search(parts(query), named)
+            score = match - 10.0 * (self._place > 0)
+        return [self.tools[i] for i in self._order(score, query, [], []) if match[i] > 0]
+
+    def _order(self, score: Scores, task: str, history: list[Step], kept: list[int]) -> list[int]:
+        """Every tool but the kept ones by score, after the reranker's look at the best."""
         order = [int(i) for i in np.argsort(-score, kind="stable") if int(i) not in kept]
         if self.config.search and self.reranker is not None:
             top = order[: self.config.rerank_top]
             sure = self._rerank(task, history, top)
             best = np.argsort(-(score[top] + self.config.rerank * sure), kind="stable")
             order[: len(top)] = [top[int(i)] for i in best]
-        return [self.tools[i] for i in (kept + order)[:k]]
+        return order
 
     def _rerank(self, task: str, history: list[Step], top: list[int]) -> Scores:
         """Highest score of each tool over the sentences of the request and of the

@@ -45,6 +45,15 @@ toolstorm run --model claude-opus-5-6 --tools 50 --limit 32 --budget-usd 5
 
 Add `--suite hard` for the hard suite. Replies are recorded in `recordings/`, so `--replay` repeats a run without API calls.
 
+### Run an agent with the router
+
+Needs the `router` extra and a trained reranker, both described below. `--setup embedding-only` runs the
+plain retrieval baseline. `--model reference` tries it without a language model.
+
+```sh
+toolstorm run --setup switchboard --model claude-opus-5-6 --suite hard --tools 1000 --split test --limit 6 --budget-usd 2
+```
+
 ### Measure the tool router
 
 This runs locally, without a language model. The first run downloads a small embedding model.

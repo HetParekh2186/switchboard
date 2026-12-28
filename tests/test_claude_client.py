@@ -34,7 +34,8 @@ def sent(monkeypatch: pytest.MonkeyPatch):
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self) -> None:
-            bodies.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            bodies.append({**body, "beta": self.headers.get("anthropic-beta")})
             payload = json.dumps(RESPONSE).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -65,11 +66,19 @@ def test_request_and_reply_shape(sent: list[dict]) -> None:
     assert body["system"][0]["cache_control"] == {"type": "ephemeral"}
     assert body["cache_control"] == {"type": "ephemeral"}
     assert body["tools"] == [tool] and body["messages"] == messages
+    assert body["beta"] is None
 
     assert reply.content == RESPONSE["content"]  # thinking blocks go back unchanged
     assert reply.usage == Usage(input=5, output=7, cache_read=100, cache_write=20)
     assert reply.usage.prompt == 125
     assert [(c.id, c.args) for c in reply.tool_calls] == [("toolu_1", {"x": 1})]
+
+
+def test_added_tools_need_the_beta_header(sent: list[dict]) -> None:
+    messages = [{"role": "user", "content": "hi"}, {"role": "system", "content": []}]
+    ClaudeClient("claude-opus-5-6").complete(Request("sys", [], messages))
+    assert sent[0]["beta"] == "inline-tools-2026-09-15"
+    assert sent[0]["messages"] == messages
 
 
 def test_unpriced_model_is_refused() -> None:

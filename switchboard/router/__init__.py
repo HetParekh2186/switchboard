@@ -3,6 +3,7 @@
 from switchboard.router.cousage import CoUsageGraph
 from switchboard.router.router import EMBEDDING_ONLY, Router, RouterConfig, Step
 from switchboard.router.search import Embedder, FastEmbedder
+from switchboard.router.session import Session
 from switchboard.router.tools import ToolInfo
 
 __all__ = [
@@ -12,6 +13,7 @@ __all__ = [
     "FastEmbedder",
     "Router",
     "RouterConfig",
+    "Session",
     "Step",
     "ToolInfo",
 ]

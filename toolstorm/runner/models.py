@@ -5,10 +5,14 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import asdict, dataclass, field
+from functools import cache
 from pathlib import Path
 from typing import Any, Protocol
 
+from switchboard.router.session import FIND_TOOLS
 from toolstorm.tasks.spec import Task, resolve
+from toolstorm.tools.catalog import all_tools
+from toolstorm.tools.spec import Variant
 
 Message = dict[str, Any]
 
@@ -70,6 +74,8 @@ PRICES: dict[str, tuple[float, float, float]] = {
     "claude-sonnet-5-6": (2.00, 10.00, 0.10),
     "claude-haiku-5-5": (0.10, 0.50, 0.01),
 }
+ADD_TOOLS_BETA = "inline-tools-2026-09-15"
+"""Lets a system message in the middle of a conversation add tools."""
 CACHE_WRITE_FACTOR = 1.25
 HAIKU_LONG_PROMPT, HAIKU_LONG_FACTOR = 100_000, 5
 
@@ -105,7 +111,9 @@ class ClaudeClient:
 
     def complete(self, request: Request) -> Reply:
         cached = {"type": "ephemeral"}
+        adds_tools = any(m["role"] == "system" for m in request.messages)
         response = self._client.messages.create(  # type: ignore[call-overload]
+            extra_headers={"anthropic-beta": ADD_TOOLS_BETA} if adds_tools else None,
             model=self.name,
             max_tokens=16_000,
             # First breakpoint shares tools + system across tasks, second covers the run.
@@ -168,28 +176,71 @@ class Cassette:
         return reply
 
 
+@cache
+def _same_action() -> dict[str, list[str]]:
+    """Every name under which a real tool does exactly its job."""
+    found: dict[str, list[str]] = {}
+    for spec in all_tools():
+        if spec.is_correct_form:
+            found.setdefault(spec.canonical, []).append(spec.name)
+    return found
+
+
+@cache
+def _described() -> dict[str, str]:
+    return {s.name: s.description for s in all_tools() if s.variant is Variant.BASE}
+
+
 class ReferenceClient:
     """Plays a task's gold sequence. It proves the runner and metrics work end to end;
-    it says nothing about any model."""
+    it says nothing about any model.
+
+    If it can't see the tool it needs, it searches once in the words of the tool's own
+    description, which is easier than what a model faces. If that fails, it gives up.
+    Its usage is a rough count: characters / 4.
+    """
 
     name = "reference"
 
     def __init__(self, task: Task) -> None:
         self._gold = task.gold
+        self._size_of_tools: int | None = None
 
     def complete(self, request: Request) -> Reply:
         results: list[dict[str, Any] | None] = []
+        available = {t["name"] for t in request.tools}
+        searches: set[str] = set()
+        searched = False
         for message in request.messages[1:]:
-            if message["role"] == "user":
-                results += [json.loads(block["content"]) for block in message["content"]]
+            for block in message["content"]:
+                if block["type"] == "tool_use" and block["name"] == FIND_TOOLS:
+                    searches.add(block["id"])
+                elif block["type"] == "tool_addition":
+                    available.add(block["tool"]["definition"]["name"])
+                elif block["type"] == "tool_result":
+                    searched = block["tool_use_id"] in searches
+                    if not searched:
+                        results.append(json.loads(block["content"]))
+        if self._size_of_tools is None:
+            self._size_of_tools = len(json.dumps(request.tools))
+        size = self._size_of_tools + len(json.dumps(request.messages)) + len(request.system)
+        usage = Usage(input=size // 4)
+
         step = len(results)
         if step == len(self._gold):
-            return Reply([{"type": "text", "text": "Done."}], "end_turn")
+            return Reply([{"type": "text", "text": "Done."}], "end_turn", usage)
         call = self._gold[step]
+        names = [call.tool, *_same_action().get(call.tool, [])]
+        name = next((n for n in names if n in available), None)
+        args = resolve(call.args, results)
+        if name is None:
+            if searched or FIND_TOOLS not in available:
+                return Reply([{"type": "text", "text": "No tool for this."}], "end_turn", usage)
+            name, args = FIND_TOOLS, {"query": _described()[call.tool]}
         block = {
             "type": "tool_use",
-            "id": f"call_{step}",
-            "name": call.tool,
-            "input": resolve(call.args, results),
+            "id": f"call_{len(request.messages)}",
+            "name": name,
+            "input": args,
         }
-        return Reply([block], "tool_use")
+        return Reply([block], "tool_use", usage)
