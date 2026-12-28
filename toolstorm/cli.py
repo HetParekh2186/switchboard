@@ -1,4 +1,4 @@
-"""Command line: ``toolstorm verify | stats | run | report | recall | cards | serve``."""
+"""Command line for ToolStorm. ``toolstorm --help`` lists the commands."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import json
 from collections import Counter
+from functools import partial
 from pathlib import Path
 
 from toolstorm.runner.agent import tool_params
@@ -16,6 +17,8 @@ from toolstorm.tasks import Task, load_tasks
 from toolstorm.tasks.verify import verify_all
 from toolstorm.tools import SUITES, TIERS, build_catalog
 from toolstorm.tools.toolbox import Toolbox
+
+RERANKER = Path("models/reranker")
 
 
 def _verify(args: argparse.Namespace) -> int:
@@ -68,9 +71,29 @@ def _report(args: argparse.Namespace) -> int:
 
 def _recall(args: argparse.Namespace) -> int:
     from switchboard.router import FastEmbedder
+    from switchboard.router.rerank import OnnxReranker
     from toolstorm.recall import recall_table
 
-    print(recall_table(args.suite, args.tools, args.split, FastEmbedder(), args.setups))
+    found = (args.reranker / "model.onnx").exists()
+    if not found:
+        print(f"no reranker in {args.reranker}: measuring without it (see train-reranker)")
+    new_reranker = partial(OnnxReranker, args.reranker) if found else None
+    embedder = FastEmbedder()
+    print(recall_table(args.suite, args.tools, args.split, embedder, args.setups, new_reranker))
+    return 0
+
+
+def _train_reranker(args: argparse.Namespace) -> int:
+    from switchboard.router import FastEmbedder
+    from switchboard.router.train import ExampleMaker, train
+    from toolstorm.cards import load_cards
+    from toolstorm.recall import HELD_OUT_SERVERS, tool_info
+
+    embedder, cards = FastEmbedder(), load_cards()
+    catalogs = [[tool_info(s) for s in build_catalog(1000, suite).tools] for suite in SUITES]
+    makers = [ExampleMaker(tools, cards, embedder) for tools in catalogs]
+    for name, value in train(makers, args.out, HELD_OUT_SERVERS, args.examples).items():
+        print(f"average precision, {name}: {value:.3f}")
     return 0
 
 
@@ -133,7 +156,13 @@ def main(argv: list[str] | None = None) -> int:
     recall.add_argument("--tools", type=int, nargs="+", default=[1000], metavar="N")
     recall.add_argument("--split", default="dev", choices=["dev", "test"])
     recall.add_argument("--setups", nargs="+", metavar="NAME", help="default: all")
+    recall.add_argument("--reranker", type=Path, default=RERANKER, help="folder of the model")
     recall.set_defaults(run=_recall)
+
+    train = commands.add_parser("train-reranker", help="train on the cards, best with a GPU")
+    train.add_argument("--examples", type=int, default=30_000)
+    train.add_argument("--out", type=Path, default=RERANKER)
+    train.set_defaults(run=_train_reranker)
 
     cards = commands.add_parser("cards", help="write the missing tool cards with Claude")
     cards.add_argument("--tools", type=int, default=1000, metavar="N")

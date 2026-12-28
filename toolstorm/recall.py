@@ -9,20 +9,22 @@ from __future__ import annotations
 
 import json
 import time
-from collections.abc import Iterable
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field, replace
 from functools import cache
 
 from switchboard.router import (
     EMBEDDING_ONLY,
     CoUsageGraph,
     Embedder,
+    FastEmbedder,
     Router,
     RouterConfig,
     Step,
     ToolInfo,
 )
 from switchboard.router.cards import ToolCard
+from switchboard.router.rerank import Reranker
 from toolstorm.tasks import Task, load_tasks
 from toolstorm.tasks.spec import resolve
 from toolstorm.tools.catalog import Catalog, build_catalog
@@ -127,27 +129,54 @@ def dev_graph() -> CoUsageGraph:
     return CoUsageGraph(traces(t for t in tasks if split_of(t.template) == "dev"))
 
 
-def setups() -> dict[str, tuple[RouterConfig, CoUsageGraph, dict[str, ToolCard]]]:
+HELD_OUT_SERVERS = {
+    "adyen",
+    "bitbucket",
+    "dropbox",
+    "mysql",
+    "outlook_calendar",
+    "outlook_mail",
+    "teams",
+}
+"""One provider per service that the reranker never trains on. Chosen before any result."""
+
+
+@dataclass(frozen=True)
+class Setup:
+    config: RouterConfig
+    graph: CoUsageGraph
+    cards: dict[str, ToolCard] = field(default_factory=dict)
+    rerank: bool = True
+
+
+def setups() -> dict[str, Setup]:
     """The baseline, the full router, and the full router with one stage added or removed."""
     from toolstorm.cards import load_cards
 
     full, graph = RouterConfig(), dev_graph()
     return {
-        "embedding-only": (EMBEDDING_ONLY, CoUsageGraph(), {}),
-        "router": (full, graph, {}),
-        "+ cards": (full, graph, load_cards()),
-        "- families": (replace(full, families=False), graph, {}),
-        "- results": (replace(full, results=False), graph, {}),
-        "- lookups": (replace(full, lookups=0.0), graph, {}),
-        "- graph": (full, CoUsageGraph(), {}),
-        "- sticky": (replace(full, sticky=0), graph, {}),
+        "embedding-only": Setup(EMBEDDING_ONLY, CoUsageGraph(), rerank=False),
+        "router": Setup(full, graph),
+        "+ cards": Setup(full, graph, load_cards()),
+        "- reranker": Setup(full, graph, rerank=False),
+        "- families": Setup(replace(full, families=False), graph),
+        "- results": Setup(replace(full, results=False), graph),
+        "- lookups": Setup(replace(full, lookups=0.0), graph),
+        "- graph": Setup(full, CoUsageGraph()),
+        "- sticky": Setup(replace(full, sticky=0), graph),
     }
 
 
 def recall_table(
-    suite: str, sizes: list[int], split: str, embedder: Embedder, names: list[str] | None = None
+    suite: str,
+    sizes: list[int],
+    split: str,
+    embedder: Embedder,
+    names: list[str] | None = None,
+    new_reranker: Callable[[], Reranker] | None = None,
 ) -> str:
-    """Markdown table: one row per setup and tool count."""
+    """Markdown table: one row per setup and tool count. Every row starts with a new embedding
+    cache for requests and a new reranker, so no setup profits from another's work."""
     tasks = [t for t in load_tasks(suite) if split_of(t.template) == split]
     columns = [
         "setup",
@@ -163,10 +192,14 @@ def recall_table(
     for size in sizes:
         catalog = build_catalog(size, suite).shuffled(0)
         tools = [tool_info(s) for s in catalog.tools]
-        for name, (config, graph, cards) in setups().items():
+        embedder.embed([text for t in tools for text in (t.text, t.description)])
+        for name, setup in setups().items():
             if names is not None and name not in names:
                 continue
-            r = measure(tasks, catalog, Router(tools, embedder, config, graph, cards))
+            reranker = new_reranker() if new_reranker and setup.rerank else None
+            own = embedder.copy() if isinstance(embedder, FastEmbedder) else embedder
+            router = Router(tools, own, setup.config, setup.graph, setup.cards, reranker)
+            r = measure(tasks, catalog, router)
             lines.append(
                 f"| {name} | {size} | {r.steps:.1%} | {r.first_uses:.1%} | {r.tasks:.1%} "
                 f"| {r.lookalikes:.2f} | {r.p50_ms:.1f} | {r.p95_ms:.1f} |"

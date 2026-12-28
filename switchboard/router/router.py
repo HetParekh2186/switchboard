@@ -13,6 +13,7 @@ from switchboard.router.cards import ToolCard, card_key
 from switchboard.router.cousage import CoUsageGraph
 from switchboard.router.families import place_in_family
 from switchboard.router.lookups import lookups
+from switchboard.router.rerank import Reranker
 from switchboard.router.search import BM25, Dense, Embedder, Scores, reciprocal_ranks
 from switchboard.router.tools import ToolInfo, words
 
@@ -50,6 +51,12 @@ class RouterConfig:
     matters if the router is given cards, which hasn't helped yet (docs/roadmap.md)."""
     card_words: bool = False
     """Add the cards' example requests to keyword search."""
+    rerank: float = 0.6
+    """Weight of the reranker's score, if there is a reranker."""
+    rerank_top: int = 16
+    """How many of the best new tools the reranker may move up."""
+    rerank_per_sentence: int = 16
+    """How many of them it reads next to each sentence."""
     sticky: int = 6
     """Keep this many of the tools used last."""
 
@@ -62,10 +69,14 @@ _CLAUSE = re.compile(r",\s+|\s+(?:and|then)\s+")
 
 def parts(text: str) -> list[str]:
     """The whole text, its sentences and their clauses. Very short ones say too little."""
-    sentences = [s for s in _SENTENCE.split(text) if s.strip()]
-    clauses = [c for s in sentences for c in _CLAUSE.split(s)]
-    found = [text, *sentences, *(c for c in clauses if len(c.split()) >= 3)]
+    whole = [s for s in _SENTENCE.split(text) if s.strip()]
+    clauses = [c for s in whole for c in _CLAUSE.split(s)]
+    found = [text, *whole, *(c for c in clauses if len(c.split()) >= 3)]
     return list(dict.fromkeys(p.strip() for p in found))
+
+
+def sentences(text: str, min_words: int = 3) -> list[str]:
+    return [s.strip() for s in _SENTENCE.split(text) if len(s.split()) >= min_words]
 
 
 def instructions(result: str, min_words: int = 8) -> list[str]:
@@ -96,7 +107,9 @@ class Router:
         config: RouterConfig | None = None,
         graph: CoUsageGraph | None = None,
         cards: dict[str, ToolCard] | None = None,
+        reranker: Reranker | None = None,
     ) -> None:
+        self.reranker = reranker
         self.tools, self.config = tools, config or RouterConfig()
         self.graph = graph or CoUsageGraph()
         self._index = {t.name: i for i, t in enumerate(tools)}
@@ -125,7 +138,34 @@ class Router:
             known = [self._index[t] for t in recent if t in self._index]
             kept = known[: self.config.sticky]
         order = [int(i) for i in np.argsort(-score, kind="stable") if int(i) not in kept]
+        if self.config.search and self.reranker is not None:
+            top = order[: self.config.rerank_top]
+            sure = self._rerank(task, history, top)
+            best = np.argsort(-(score[top] + self.config.rerank * sure), kind="stable")
+            order[: len(top)] = [top[int(i)] for i in best]
         return [self.tools[i] for i in (kept + order)[:k]]
+
+    def _rerank(self, task: str, history: list[Step], top: list[int]) -> Scores:
+        """Highest score of each tool over the sentences of the request and of the
+        instructions found so far. A sentence that names servers is read only with their tools."""
+        assert self.reranker is not None
+        texts = [task]
+        for step in history[-6:] if self.config.results else []:
+            texts += instructions(step.result) if step.ok else []
+        found = list(dict.fromkeys(s for text in texts for s in sentences(text)))
+        best = np.zeros(len(top), dtype=np.float32)
+        if not found:
+            return best
+        closest = np.argsort(-self._similarity(found)[:, top], axis=1, kind="stable")
+        pairs, columns = [], []
+        for sentence, order in zip(found, closest, strict=True):
+            fits = self._on(self._named_servers(sentence))[top]
+            for i in order[fits[order]][: self.config.rerank_per_sentence]:
+                pairs.append((sentence, self.tools[top[i]]))
+                columns.append(i)
+        if pairs:
+            np.maximum.at(best, columns, self.reranker.scores(pairs))
+        return best
 
     def _score(self, task: str, history: list[Step]) -> Scores:
         config = self.config

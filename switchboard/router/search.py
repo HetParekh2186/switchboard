@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from copy import copy
 from typing import Any, Protocol
 
 import numpy as np
@@ -50,9 +51,18 @@ class FastEmbedder:
 
     def embed(self, texts: list[str]) -> Scores:
         new = [t for t in dict.fromkeys(texts) if t not in self._known]
-        for text, vector in zip(new, self._model.embed(new), strict=True):
+        # A batch is padded to its longest text, so a few texts of mixed length go one by one.
+        size = 1 if len(new) < 64 else 64
+        new.sort(key=len)
+        for text, vector in zip(new, self._model.embed(new, batch_size=size), strict=True):
             self._known[text] = np.asarray(vector, dtype=np.float32)
         return np.stack([self._known[t] for t in texts]).astype(np.float32)
+
+    def copy(self) -> FastEmbedder:
+        """The same model with its own cache, which starts with everything known so far."""
+        twin = copy(self)
+        twin._known = dict(self._known)
+        return twin
 
 
 class Dense:
