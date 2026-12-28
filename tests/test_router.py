@@ -7,8 +7,8 @@ import numpy as np
 import switchboard
 from switchboard.router import CoUsageGraph, Router, RouterConfig, Step, ToolInfo
 from switchboard.router.cards import ToolCard, card_key
-from switchboard.router.families import place_in_family
-from switchboard.router.lookups import lookups
+from switchboard.router.families import families
+from switchboard.router.lookups import follow_ups, lookups
 from switchboard.router.router import instructions, parts
 from switchboard.router.search import BM25, Scores, reciprocal_ranks
 from switchboard.router.tools import words
@@ -79,8 +79,33 @@ def test_instructions_are_prose_only() -> None:
 
 
 def test_versions_of_a_tool_form_a_family_with_the_plainest_first() -> None:
-    place = place_in_family(TOOLS, WordEmbedder())
+    place, plainest = families(TOOLS, WordEmbedder())
     assert place == [0, 1, 0, 0, 0, 0, 0]
+    assert plainest == [0, 0, 2, 3, 4, 5, 6]
+
+
+def test_versions_of_a_used_tool_come_last() -> None:
+    history = [Step("pay_refund_payment_v2", "{}")]
+    shown = names(Router(TOOLS, WordEmbedder()), "Refund the payment with pay", history)
+    assert shown[0] == "pay_refund_payment_v2"
+    assert shown.index("pay_refund_payment") > shown.index("pay_list_payments")
+
+
+def test_a_listing_brings_in_the_tool_that_reads_its_entries() -> None:
+    tools = [
+        tool("mail_search_emails", "Search emails.", "text", read_only=True),
+        tool("mail_read_email", "Read one email.", "email_id", read_only=True),
+        tool("mail_archive_email", "Archive an email.", "email_id"),
+    ]
+    found = follow_ups(tools, lookups(tools))
+    assert found == [[1], [], []]
+    with_bonus, without = (
+        Router(tools, WordEmbedder(), RouterConfig(follow_up=bonus))._score(
+            "Archive the emails in mail", [Step("mail_search_emails", "{}")]
+        )
+        for bonus in (0.3, 0.0)
+    )
+    assert np.allclose(with_bonus - without, [0, 0.3, 0])
 
 
 def test_lookups_follow_the_ids_a_tool_requires() -> None:

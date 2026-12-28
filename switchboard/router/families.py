@@ -23,8 +23,8 @@ def _plainness(tool: ToolInfo) -> tuple[int, int, str]:
     return len(_parameters(tool)), len(tool.description), tool.name
 
 
-def place_in_family(tools: list[ToolInfo], embedder: Embedder) -> list[int]:
-    """For each tool, how many plainer versions of it there are. 0 is the plainest.
+def families(tools: list[ToolInfo], embedder: Embedder) -> tuple[list[int], list[int]]:
+    """For each tool, how many plainer versions of it there are, and the index of the plainest.
 
     Two tools are versions of each other if they are on the same server, their descriptions
     mean the same, and one takes every parameter of the other.
@@ -33,7 +33,7 @@ def place_in_family(tools: list[ToolInfo], embedder: Embedder) -> list[int]:
     by_server: dict[str, list[int]] = defaultdict(list)
     for index in sorted(range(len(tools)), key=lambda i: _plainness(tools[i])):
         by_server[tools[index].server].append(index)
-    place = [0] * len(tools)
+    place, plainest = [0] * len(tools), list(range(len(tools)))
     for members in by_server.values():
         heads: list[int] = []
         size: dict[int, int] = {}
@@ -52,6 +52,6 @@ def place_in_family(tools: list[ToolInfo], embedder: Embedder) -> list[int]:
                 heads.append(index)
                 size[index] = 1
             else:
-                place[index] = size[family]
+                place[index], plainest[index] = size[family], family
                 size[family] += 1
-    return place
+    return place, plainest

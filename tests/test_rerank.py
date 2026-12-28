@@ -51,6 +51,31 @@ def test_reranker_only_sees_the_top_and_keeps_the_rest_in_order() -> None:
     assert {n for _, n in judge.asked} == set(plain[:3])
 
 
+class Fixed:
+    """Gives every pair the score written down for it."""
+
+    def __init__(self, table: dict[tuple[str, str], float]) -> None:
+        self.table = table
+
+    def scores(self, pairs: Sequence[tuple[str, ToolInfo]]) -> Scores:
+        return np.array([self.table.get((s, t.name), 0) for s, t in pairs], dtype=np.float32)
+
+
+def test_best_tool_of_each_sentence_comes_before_the_second_best_of_any() -> None:
+    first, second = sentences(TASK)
+    judge = Fixed(
+        {
+            (first, "pay_refund_payment"): 0.99,
+            (first, "pay_list_payments"): 0.98,
+            (second, "chat_post_message"): 0.7,
+        }
+    )
+    router = Router(TOOLS, WordEmbedder(), RouterConfig(rerank_spread=2), reranker=judge)
+    top = [TOOLS.index(t) for t in TOOLS]
+    best = dict(zip((t.name for t in TOOLS), router._rerank(TASK, [], top), strict=True))
+    assert best["pay_refund_payment"] > best["chat_post_message"] > best["pay_list_payments"]
+
+
 def test_reranker_reads_instructions_from_results() -> None:
     page = "If the balance is too high then refund the payment right away."
     judge = Likes("none")

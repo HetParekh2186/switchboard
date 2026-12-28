@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import re
 from dataclasses import dataclass
@@ -11,8 +12,8 @@ import numpy as np
 
 from switchboard.router.cards import ToolCard, card_key
 from switchboard.router.cousage import CoUsageGraph
-from switchboard.router.families import place_in_family
-from switchboard.router.lookups import lookups
+from switchboard.router.families import families
+from switchboard.router.lookups import follow_ups, lookups
 from switchboard.router.rerank import Reranker
 from switchboard.router.search import BM25, Dense, Embedder, Scores, reciprocal_ranks
 from switchboard.router.tools import ToolInfo, words
@@ -36,27 +37,32 @@ class RouterConfig:
     """Search each part of the request, by meaning and keyword, on the servers it names. If
     off, rank by similarity to the whole request and use no other stage."""
     families: bool = True
-    """Show the plainest version of each tool before any other version."""
+    """Show the plainest version of each tool before any other version, and none at all of a
+    tool that is already shown because the run has used it."""
     results: bool = True
     """Also search for the instructions found in recent results."""
     lookups: float = 0.8
     """Score of a lookup, as a share of the score of the tool that needs it."""
-    read_first: float = 0.2
+    read_first: float = 0.35
     """Bonus for read-only tools on the first step."""
     unused_server: float = 0.15
     """Bonus for servers that the request names and the run hasn't used yet."""
+    follow_up: float = 0.3
+    """Bonus for tools that read one of the things the last call has just listed."""
     graph: float = 0.3
     card_requests: float = 1.0
     """Weight of similarity to a card's example requests, next to the tool's own text. Only
     matters if the router is given cards, which hasn't helped yet (docs/roadmap.md)."""
     card_words: bool = False
     """Add the cards' example requests to keyword search."""
-    rerank: float = 0.6
+    rerank: float = 0.5
     """Weight of the reranker's score, if there is a reranker."""
-    rerank_top: int = 16
+    rerank_top: int = 20
     """How many of the best new tools the reranker may move up."""
     rerank_per_sentence: int = 16
     """How many of them it reads next to each sentence."""
+    rerank_spread: float = 2.0
+    """Lower means that the best tool of every sentence comes before the second best of any."""
     sticky: int = 6
     """Keep this many of the tools used last."""
 
@@ -121,8 +127,11 @@ class Router:
         extra = requests if self.config.card_words else [()] * len(tools)
         self._bm25 = BM25([" ".join([t.full_text, *e]) for t, e in zip(tools, extra, strict=True)])
         self._lookups = lookups(tools)
-        place = place_in_family(tools, embedder) if self.config.families else [0] * len(tools)
-        self._place = np.array(place)
+        self._follow_ups = follow_ups(tools, self._lookups)
+        place, plainest = [0] * len(tools), list(range(len(tools)))
+        if self.config.families:
+            place, plainest = families(tools, embedder)
+        self._place, self._plainest = np.array(place), np.array(plainest)
         self._read_only = np.array([t.read_only for t in tools])
         self._server_of = np.array([t.server for t in tools])
         self._server_words = {t.server: words(t.server.replace("_", " ")) for t in tools}
@@ -133,10 +142,11 @@ class Router:
         if not self.config.search:
             score, kept = self._dense.scores([task])[0], []
         else:
-            score = self._score(task, history)
             recent = dict.fromkeys(s.tool for s in reversed(history) if s.ok)
             known = [self._index[t] for t in recent if t in self._index]
             kept = known[: self.config.sticky]
+            score = self._score(task, history)
+            score = score - 10.0 * np.isin(self._plainest, self._plainest[kept])
         order = [int(i) for i in np.argsort(-score, kind="stable") if int(i) not in kept]
         if self.config.search and self.reranker is not None:
             top = order[: self.config.rerank_top]
@@ -147,7 +157,8 @@ class Router:
 
     def _rerank(self, task: str, history: list[Step], top: list[int]) -> Scores:
         """Highest score of each tool over the sentences of the request and of the
-        instructions found so far. A sentence that names servers is read only with their tools."""
+        instructions found so far, lowered by its place among the tools for that sentence. A
+        sentence that names servers is read only with their tools."""
         assert self.reranker is not None
         texts = [task]
         for step in history[-6:] if self.config.results else []:
@@ -157,14 +168,20 @@ class Router:
         if not found:
             return best
         closest = np.argsort(-self._similarity(found)[:, top], axis=1, kind="stable")
-        pairs, columns = [], []
+        pairs, columns, ends = [], [], [0]
         for sentence, order in zip(found, closest, strict=True):
             fits = self._on(self._named_servers(sentence))[top]
             for i in order[fits[order]][: self.config.rerank_per_sentence]:
                 pairs.append((sentence, self.tools[top[i]]))
                 columns.append(i)
+            ends.append(len(pairs))
         if pairs:
-            np.maximum.at(best, columns, self.reranker.scores(pairs))
+            scores = np.array(self.reranker.scores(pairs))
+            for start, end in itertools.pairwise(ends):
+                ahead = np.argsort(np.argsort(-scores[start:end], kind="stable"), kind="stable")
+                spread = self.config.rerank_spread
+                scores[start:end] *= spread / (spread + ahead)
+            np.maximum.at(best, columns, scores)
         return best
 
     def _score(self, task: str, history: list[Step]) -> Scores:
@@ -184,6 +201,8 @@ class Router:
         unused = [s for s in named if s not in used]
         score = score + config.unused_server * np.isin(self._server_of, unused)
         if history:
+            if history[-1].ok and history[-1].tool in self._index:
+                score[self._follow_ups[self._index[history[-1].tool]]] += config.follow_up
             for name, probability in self.graph.after(history[-1].tool).items():
                 if name in self._index:
                     score[self._index[name]] += config.graph * probability

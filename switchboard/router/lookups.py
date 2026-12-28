@@ -26,6 +26,16 @@ def lookups(tools: list[ToolInfo]) -> list[list[int]]:
     return found
 
 
+def follow_ups(tools: list[ToolInfo], needed: list[list[int]]) -> list[list[int]]:
+    """For each tool, the read-only tools that take an ID it can find. Searching emails, for
+    example, returns IDs to read them by."""
+    found: list[list[int]] = [[] for _ in tools]
+    for index, readers in enumerate(needed):
+        for reader in readers if tools[index].read_only else []:
+            found[reader].append(index)
+    return found
+
+
 def _needs(tool: ToolInfo) -> set[str]:
     """What the tool works on: the things its required IDs point to and, if it changes
     something, the things in its name."""

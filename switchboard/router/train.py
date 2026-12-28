@@ -16,7 +16,7 @@ from typing import Any
 import numpy as np
 
 from switchboard.router.cards import ToolCard, card_key
-from switchboard.router.families import place_in_family
+from switchboard.router.families import families
 from switchboard.router.rerank import MAX_LENGTH, tool_text
 from switchboard.router.search import Embedder
 from switchboard.router.tools import ToolInfo
@@ -43,7 +43,7 @@ class ExampleMaker:
         self.tools = tools
         self._requests: dict[int, tuple[str, ...]] = {}
         self.by_server: dict[str, list[int]] = defaultdict(list)
-        for index, place in enumerate(place_in_family(tools, embedder)):
+        for index, place in enumerate(families(tools, embedder)[0]):
             card = cards.get(card_key(tools[index]))
             if place == 0 and card:
                 self._requests[index] = card.requests
