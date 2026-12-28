@@ -1,4 +1,4 @@
-"""Command line: ``toolstorm verify | stats | run | report | serve``."""
+"""Command line: ``toolstorm verify | stats | run | report | recall | serve``."""
 
 from __future__ import annotations
 
@@ -66,6 +66,14 @@ def _report(args: argparse.Namespace) -> int:
     return 0
 
 
+def _recall(args: argparse.Namespace) -> int:
+    from switchboard.router import FastEmbedder
+    from toolstorm.recall import recall_table
+
+    print(recall_table(args.suite, args.tools, args.split, FastEmbedder(), args.setups))
+    return 0
+
+
 def _serve(args: argparse.Namespace) -> int:
     from toolstorm.tools.server import serve_stdio
 
@@ -108,7 +116,13 @@ def main(argv: list[str] | None = None) -> int:
     serve.add_argument("--task", default="find-labeled-issues-01", help="task whose world to load")
     serve.set_defaults(run=_serve)
 
-    for command in (verify, stats, run, serve):
+    recall = commands.add_parser("recall", help="measure the tool router, without a model")
+    recall.add_argument("--tools", type=int, nargs="+", default=[1000], metavar="N")
+    recall.add_argument("--split", default="dev", choices=["dev", "test"])
+    recall.add_argument("--setups", nargs="+", metavar="NAME", help="default: all")
+    recall.set_defaults(run=_recall)
+
+    for command in (verify, stats, run, recall, serve):
         command.add_argument("--suite", default="core", choices=SUITES)
 
     args = parser.parse_args(argv)
