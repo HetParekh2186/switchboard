@@ -79,7 +79,7 @@ WRITES = [t for t in [*TASKS, *load_tasks("hard")] if any("content" in c.args fo
 
 @pytest.mark.parametrize("ending", ["", "\n"])
 def test_a_trailing_newline_never_decides_a_task(ending: str) -> None:
-    assert len(WRITES) == 35
+    assert len(WRITES) == 47
     for task in WRITES:
         gold = [
             replace(c, args={**c.args, "content": c.args["content"].rstrip("\n") + ending})
