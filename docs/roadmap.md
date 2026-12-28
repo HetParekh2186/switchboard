@@ -40,8 +40,8 @@ Gate: every checker verified.
 
 Gate: Recall@10 of at least 95% at 1,000 tools.
 
-**Met on the core suite (96.0%), not on the hard suite (89.4%).** Latency is over its 100 ms target:
-115 to 138 ms at p95.
+**Met on the core suite (96.3%), not on the hard suite (94.2%).** Latency is over its 100 ms target:
+125 to 162 ms at p95.
 
 - [x] Hybrid retrieval, tool families, lookups, co-usage graph
 - [x] Embedding-only baseline
@@ -142,7 +142,37 @@ Gate: Recall@10 of at least 95% at 1,000 tools.
       45 of them are tools that read or search. In one task per template, the missed tool ranked
       between 11 and 15 in seven of nine cases, and 21 and 31 in the other two: tools for later
       steps and close relatives of tools already shown took the ten places.
-- [ ] Get those reading and searching tools into the ten shown, judged on all 18 hard dev templates
+- [x] Fill the ten places better. Other versions of a tool the run already uses are left out; after
+      a listing, the tool that reads its entries gets a bonus; the best tool of every sentence comes
+      before the second best of any; and reading tools get a larger bonus on the first step (0.35,
+      was 0.2). The reranker now sees 20 tools instead of 16.
+
+      Recall at 1,000 tools on the dev templates, all steps / first uses:
+
+      | Set | Before | After |
+      |---|---|---|
+      | core | 98.8% / 96.4% | 99.5% / 98.4% |
+      | hard | 96.9% / 91.3% | 97.4% / 92.7% |
+      | hard-dev | 92.5% / 82.8% | 97.5% / 94.1% |
+
+      Third reading on the test templates, measured once with the settings already committed
+      (`654d83b`):
+
+      | Suite | Tools | All steps, before | now | First uses, before | now | Whole tasks, now |
+      |---|---|---|---|---|---|---|
+      | core | 50 | 100.0% | 98.8% | 100.0% | 96.2% | 91.0% |
+      | core | 200 | 98.9% | 97.9% | 96.6% | 93.3% | 84.0% |
+      | core | 500 | 98.1% | 97.5% | 94.1% | 92.0% | 81.0% |
+      | core | 1,000 | 96.0% | **96.3%** | 87.4% | 88.2% | 72.0% |
+      | hard | 50 | 94.6% | 96.5% | 81.3% | 88.0% | 56.7% |
+      | hard | 200 | 91.0% | 93.9% | 68.7% | 78.7% | 60.0% |
+      | hard | 500 | 89.4% | 92.3% | 63.3% | 73.3% | 50.0% |
+      | hard | 1,000 | 89.4% | **94.2%** | 63.3% | 80.0% | 50.0% |
+
+      The hard suite gains at every size. Core loses up to 1.2 points at 50 to 500 tools, where
+      nothing was tuned: the settings were chosen at 1,000 tools only. Dev scores are still higher
+      than test ones, most of all on first uses. p95 at 1,000 tools rose from 138 to 162 ms (core)
+      and from 115 to 125 ms (hard).
 - [ ] Reranker under 100 ms at p95
 - [ ] `find_tools` fallback, and the router in the benchmark's runner
 - [ ] Hold out whole toolkits
@@ -196,7 +226,7 @@ Gate: an outsider reruns it.
   but the reported hard score still rests on 6.
 - **The extra hard templates have had no hand check and no run with a model.** Their checkers are
   verified like all others. The same author wrote them and the router, before measuring.
-- **The test templates have been used twice**, once per router version. Each further use makes them
+- **The test templates have been used three times**, once per router version. Each further use makes them
   a little less of a surprise.
 - **The trained reranker is not in git** (23 MB). `toolstorm train-reranker` makes a new one, which
   may differ slightly from the one measured here.
