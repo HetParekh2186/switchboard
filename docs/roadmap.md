@@ -83,8 +83,24 @@ Gate: Recall@10 of at least 95% at 1,000 tools.
       (core) and 82.3% (hard). Searching results made no difference here. These settings
       stay as they are until new dev evidence supports a change: choosing them by this table would
       turn the test templates into dev ones.
-- [ ] Tool cards written by a model
-- [ ] Cross-encoder reranker
+- [x] Tool cards written by a model: Haiku 5.5 at low effort, 1,832 tools, $0.34. The model saw
+      only published tool definitions. **They don't improve the router, so they are off by default.**
+      Recall at 1,000 tools on the dev templates:
+
+      | Suite | Setup | All steps | First uses |
+      |---|---|---|---|
+      | core | router | 98.0% | 94.0% |
+      | core | router + cards | 97.4% | 92.0% |
+      | hard | router | 96.2% | 89.3% |
+      | hard | router + cards | 95.2% | 86.7% |
+
+      This matches each request against the cards' example requests as well as the tool's own text.
+      Adding the examples to keyword search and other weights did no better. The comparison favours
+      the router without cards, because its rules were tuned on these templates that way. The cards
+      do carry information: with the rules off, on two tasks per dev template, they raise first
+      uses from 76% to 82% on core and from 48% to 60% on hard. The rules already cover that gain.
+      The test templates were not used, since there was no improvement to confirm.
+- [ ] Cross-encoder reranker, trained on the cards' example requests
 - [ ] `find_tools` fallback, and the router in the benchmark's runner
 - [ ] Hold out whole toolkits
 - [ ] Task success with the router against load-all

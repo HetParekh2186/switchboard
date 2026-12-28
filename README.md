@@ -53,7 +53,10 @@ pip install -e ".[dev,router]"
 toolstorm recall --suite hard --tools 50 1000
 ```
 
-It reports the dev templates by default. Use `--split test` only to report a finished change,
+`toolstorm/cards/` holds a card for every tool, written by a model. `toolstorm cards` writes the
+missing ones, which calls the Claude API and costs money.
+
+`toolstorm recall` reports the dev templates by default. Use `--split test` only to report a finished change,
 never to choose settings.
 
 ### Use the tools from an MCP client
