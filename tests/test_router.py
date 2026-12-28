@@ -11,7 +11,7 @@ from switchboard.router.lookups import lookups
 from switchboard.router.router import instructions, parts
 from switchboard.router.search import BM25, Scores, reciprocal_ranks
 from switchboard.router.tools import words
-from toolstorm.recall import measure, moments, split_of, tool_info
+from toolstorm.recall import measure, moments, recall_table, split_of, tool_info
 from toolstorm.tasks import load_tasks
 from toolstorm.tools import build_catalog
 
@@ -161,3 +161,9 @@ def test_showing_every_tool_gives_full_recall() -> None:
     router.rank = lambda task, history=None, k=10: router.tools  # type: ignore[method-assign]
     result = measure(load_tasks()[:5], catalog, router)
     assert (result.steps, result.first_uses, result.tasks, result.lookalikes) == (1, 1, 1, 0)
+
+
+def test_table_has_a_row_per_setup_and_size() -> None:
+    names = ["embedding-only", "router"]
+    table = recall_table("hard", [50], "dev", WordEmbedder(), names)
+    assert [row.split(" | ")[0] for row in table.splitlines()[2:]] == [f"| {n}" for n in names]

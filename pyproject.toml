@@ -48,3 +48,7 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 [tool.mypy]
 strict = true
 files = ["switchboard", "toolstorm"]
+
+[[tool.mypy.overrides]]
+module = "fastembed.*"  # optional: only installed with the router extra
+ignore_missing_imports = true
