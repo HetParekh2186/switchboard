@@ -55,7 +55,14 @@ class World:
         return self.state[provider]
 
     def clone(self) -> World:
-        return copy.deepcopy(self)
+        """An independent copy. The fixture is shared, because nothing changes it after
+        the task is built."""
+        return World(
+            self.fixture,
+            copy.deepcopy(self.state),
+            dict(self.toolkit_of),
+            copy.deepcopy(self.answers),
+        )
 
     def diff(self) -> dict[str, TableDiff]:
         """Everything that differs from the fixture, keyed ``provider/table``."""
