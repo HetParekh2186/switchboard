@@ -22,6 +22,7 @@ from switchboard.router import (
     Step,
     ToolInfo,
 )
+from switchboard.router.cards import ToolCard
 from toolstorm.tasks import Task, load_tasks
 from toolstorm.tasks.spec import resolve
 from toolstorm.tools.catalog import Catalog, build_catalog
@@ -126,17 +127,20 @@ def dev_graph() -> CoUsageGraph:
     return CoUsageGraph(traces(t for t in tasks if split_of(t.template) == "dev"))
 
 
-def setups() -> dict[str, tuple[RouterConfig, CoUsageGraph]]:
-    """The baseline, the full router, and the full router with one stage removed."""
+def setups() -> dict[str, tuple[RouterConfig, CoUsageGraph, dict[str, ToolCard]]]:
+    """The baseline, the full router, and the full router with one stage added or removed."""
+    from toolstorm.cards import load_cards
+
     full, graph = RouterConfig(), dev_graph()
     return {
-        "embedding-only": (EMBEDDING_ONLY, CoUsageGraph()),
-        "router": (full, graph),
-        "- families": (replace(full, families=False), graph),
-        "- results": (replace(full, results=False), graph),
-        "- lookups": (replace(full, lookups=0.0), graph),
-        "- graph": (full, CoUsageGraph()),
-        "- sticky": (replace(full, sticky=0), graph),
+        "embedding-only": (EMBEDDING_ONLY, CoUsageGraph(), {}),
+        "router": (full, graph, {}),
+        "+ cards": (full, graph, load_cards()),
+        "- families": (replace(full, families=False), graph, {}),
+        "- results": (replace(full, results=False), graph, {}),
+        "- lookups": (replace(full, lookups=0.0), graph, {}),
+        "- graph": (full, CoUsageGraph(), {}),
+        "- sticky": (replace(full, sticky=0), graph, {}),
     }
 
 
@@ -159,10 +163,10 @@ def recall_table(
     for size in sizes:
         catalog = build_catalog(size, suite).shuffled(0)
         tools = [tool_info(s) for s in catalog.tools]
-        for name, (config, graph) in setups().items():
+        for name, (config, graph, cards) in setups().items():
             if names is not None and name not in names:
                 continue
-            r = measure(tasks, catalog, Router(tools, embedder, config, graph))
+            r = measure(tasks, catalog, Router(tools, embedder, config, graph, cards))
             lines.append(
                 f"| {name} | {size} | {r.steps:.1%} | {r.first_uses:.1%} | {r.tasks:.1%} "
                 f"| {r.lookalikes:.2f} | {r.p50_ms:.1f} | {r.p95_ms:.1f} |"

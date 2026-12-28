@@ -1,4 +1,4 @@
-"""Command line: ``toolstorm verify | stats | run | report | recall | serve``."""
+"""Command line: ``toolstorm verify | stats | run | report | recall | cards | serve``."""
 
 from __future__ import annotations
 
@@ -74,6 +74,19 @@ def _recall(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cards(args: argparse.Namespace) -> int:
+    import anthropic
+
+    from toolstorm.cards import CardWriter, write_cards
+
+    writer = CardWriter(anthropic.Anthropic(max_retries=5), args.budget_usd)
+    missing = write_cards(args.suite, args.tools, writer, args.limit)
+    print(f"{missing} cards missing, spent ${writer.spent_usd:.4f}")
+    for problem, count in Counter(writer.problems).items():
+        print(f"{count} x {problem}")
+    return 1 if writer.problems else 0
+
+
 def _serve(args: argparse.Namespace) -> int:
     from toolstorm.tools.server import serve_stdio
 
@@ -122,7 +135,13 @@ def main(argv: list[str] | None = None) -> int:
     recall.add_argument("--setups", nargs="+", metavar="NAME", help="default: all")
     recall.set_defaults(run=_recall)
 
-    for command in (verify, stats, run, recall, serve):
+    cards = commands.add_parser("cards", help="write the missing tool cards with Claude")
+    cards.add_argument("--tools", type=int, default=1000, metavar="N")
+    cards.add_argument("--limit", type=int, help="send only this many requests")
+    cards.add_argument("--budget-usd", type=float, default=1.0, help="never spend more than this")
+    cards.set_defaults(run=_cards)
+
+    for command in (verify, stats, run, recall, cards, serve):
         command.add_argument("--suite", default="core", choices=SUITES)
 
     args = parser.parse_args(argv)

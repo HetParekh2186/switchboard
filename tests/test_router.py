@@ -6,6 +6,7 @@ import numpy as np
 
 import switchboard
 from switchboard.router import CoUsageGraph, Router, RouterConfig, Step, ToolInfo
+from switchboard.router.cards import ToolCard, card_key
 from switchboard.router.families import place_in_family
 from switchboard.router.lookups import lookups
 from switchboard.router.router import instructions, parts
@@ -167,3 +168,12 @@ def test_table_has_a_row_per_setup_and_size() -> None:
     names = ["embedding-only", "router"]
     table = recall_table("hard", [50], "dev", WordEmbedder(), names)
     assert [row.split(" | ")[0] for row in table.splitlines()[2:]] == [f"| {n}" for n in names]
+
+
+def test_example_requests_bring_in_tools_described_in_other_words() -> None:
+    card = ToolCard("Reacts.", "", "", ("cheer on yesterday announcement",))
+    task = "cheer on yesterday announcement"
+    config = RouterConfig(sticky=0, read_first=0, card_requests=3)
+    with_cards = Router(TOOLS, WordEmbedder(), config, cards={card_key(TOOLS[5]): card})
+    assert names(with_cards, task)[0] == "chat_add_reaction"
+    assert names(Router(TOOLS, WordEmbedder(), config), task)[0] != "chat_add_reaction"

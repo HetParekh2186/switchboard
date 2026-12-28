@@ -9,6 +9,7 @@ from typing import Any
 
 import numpy as np
 
+from switchboard.router.cards import ToolCard, card_key
 from switchboard.router.cousage import CoUsageGraph
 from switchboard.router.families import place_in_family
 from switchboard.router.lookups import lookups
@@ -44,6 +45,11 @@ class RouterConfig:
     unused_server: float = 0.15
     """Bonus for servers that the request names and the run hasn't used yet."""
     graph: float = 0.3
+    card_requests: float = 1.0
+    """Weight of similarity to a card's example requests, next to the tool's own text. Only
+    matters if the router is given cards, which hasn't helped yet (docs/roadmap.md)."""
+    card_words: bool = False
+    """Add the cards' example requests to keyword search."""
     sticky: int = 6
     """Keep this many of the tools used last."""
 
@@ -89,12 +95,18 @@ class Router:
         embedder: Embedder,
         config: RouterConfig | None = None,
         graph: CoUsageGraph | None = None,
+        cards: dict[str, ToolCard] | None = None,
     ) -> None:
         self.tools, self.config = tools, config or RouterConfig()
         self.graph = graph or CoUsageGraph()
         self._index = {t.name: i for i, t in enumerate(tools)}
         self._dense = Dense([t.text for t in tools], embedder)
-        self._bm25 = BM25([t.full_text for t in tools])
+        found = [(cards or {}).get(card_key(t)) for t in tools]
+        requests = [c.requests if c else () for c in found]
+        self._examples = Dense([r for rs in requests for r in rs], embedder) if cards else None
+        self._example_of = np.array([i for i, rs in enumerate(requests) for _ in rs], dtype=int)
+        extra = requests if self.config.card_words else [()] * len(tools)
+        self._bm25 = BM25([" ".join([t.full_text, *e]) for t, e in zip(tools, extra, strict=True)])
         self._lookups = lookups(tools)
         place = place_in_family(tools, embedder) if self.config.families else [0] * len(tools)
         self._place = np.array(place)
@@ -155,7 +167,7 @@ class Router:
         a clear part, both by meaning and by keyword, falling towards 0."""
         meaning = np.zeros(len(self.tools), dtype=np.float32)
         keyword = np.zeros(len(self.tools), dtype=np.float32)
-        for query, similarity in zip(queries, self._dense.scores(queries), strict=True):
+        for query, similarity in zip(queries, self._similarity(queries), strict=True):
             allowed = self._on(self._named_servers(query) or fallback)
             similarity = np.where(allowed, similarity, 0)
             sure = _confidence(similarity)
@@ -163,6 +175,18 @@ class Router:
             meaning = np.maximum(meaning, sure * self._ranks(similarity))
             keyword = np.maximum(keyword, sure * self._ranks(found))
         result: Scores = (meaning + keyword) / 2
+        return result
+
+    def _similarity(self, queries: list[str]) -> Scores:
+        """One row per query: similarity to each tool's text or its closest example request."""
+        own = self._dense.scores(queries)
+        if self._examples is None or not self.config.card_requests:
+            return own
+        closest = np.zeros_like(own)
+        by_example = self._examples.scores(queries)
+        np.maximum.at(closest.T, self._example_of, by_example.T)
+        weight = self.config.card_requests
+        result: Scores = (own + weight * closest) / (1 + weight)
         return result
 
     def _ranks(self, score: Scores) -> Scores:
