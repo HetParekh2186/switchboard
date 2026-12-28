@@ -40,7 +40,8 @@ Gate: every checker verified.
 
 Gate: Recall@10 of at least 95% at 1,000 tools.
 
-**Not met yet: 94.5% on the core suite and 89.4% on the hard suite.**
+**Met on the core suite (96.0%), not on the hard suite (89.4%).** Latency is over its 100 ms target:
+115 to 138 ms at p95.
 
 - [x] Hybrid retrieval, tool families, lookups, co-usage graph
 - [x] Embedding-only baseline
@@ -100,7 +101,31 @@ Gate: Recall@10 of at least 95% at 1,000 tools.
       do carry information: with the rules off, on two tasks per dev template, they raise first
       uses from 76% to 82% on core and from 48% to 60% on hard. The rules already cover that gain.
       The test templates were not used, since there was no improvement to confirm.
-- [ ] Cross-encoder reranker, trained on the cards' example requests
+- [x] Cross-encoder reranker: MiniLM, 6 layers, trained locally on the cards' example requests,
+      joined into longer ones. It never saw a benchmark task. On seven providers left out of
+      training, its average precision rose from 0.65 to 0.92. It reads each sentence of the
+      request next to the 16 best tools and runs on the CPU.
+
+      Second reading on the test templates, measured once with the settings already committed
+      (`4c724c8`):
+
+      | Suite | Tools | All steps, before | with reranker | First uses, before | with reranker |
+      |---|---|---|---|---|---|
+      | core | 50 | 98.8% | 100.0% | 96.2% | 100.0% |
+      | core | 200 | 97.7% | 98.9% | 92.9% | 96.6% |
+      | core | 500 | 96.0% | 98.1% | 87.4% | 94.1% |
+      | core | 1,000 | 94.5% | **96.0%** | 82.8% | 87.4% |
+      | hard | 50 | 94.2% | 94.6% | 80.0% | 81.3% |
+      | hard | 200 | 91.0% | 91.0% | 68.7% | 68.7% |
+      | hard | 500 | 89.4% | 89.4% | 63.3% | 63.3% |
+      | hard | 1,000 | 89.4% | **89.4%** | 63.3% | 63.3% |
+
+      On the dev templates at 1,000 tools it raised first uses from 94.0% to 96.4% (core) and from
+      89.3% to 91.3% (hard). p95 went from about 30 ms to 138 ms (core) and 115 ms (hard) on a
+      laptop CPU. A 2-layer model was faster but no better than having no reranker.
+- [ ] More hard templates for dev. The six there are now are too few to tune on: gains on them
+      don't carry over to the test ones.
+- [ ] Reranker under 100 ms at p95
 - [ ] `find_tools` fallback, and the router in the benchmark's runner
 - [ ] Hold out whole toolkits
 - [ ] Task success with the router against load-all
@@ -150,6 +175,10 @@ Gate: an outsider reruns it.
   are too narrow for that reason.
 - **Router scores depend on few templates.** Each half has 16 core and 6 hard ones, so a single
   template moves the hard score by several points.
+- **The test templates have been used twice**, once per router version. Each further use makes them
+  a little less of a surprise.
+- **The trained reranker is not in git** (23 MB). `toolstorm train-reranker` makes a new one, which
+  may differ slightly from the one measured here.
 - **Router recall assumes a perfect run so far.** It follows the reference solution, and a real
   agent may take another valid route or ask for a tool again.
 - **The router's rules were written on the dev templates of this benchmark**, whose tools share a

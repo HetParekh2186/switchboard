@@ -8,7 +8,7 @@ The benchmark comes first, so every part of the runtime is measured from the day
 | Phase | What | Status |
 |---|---|---|
 | 1 | ToolStorm core: tools, 200 tasks, verified checkers, load-all baseline | Built; first readings on both suites |
-| 2 | Tool router: cards, hybrid retrieval, reranker, co-usage graph | In progress; 95% recall gate not met yet |
+| 2 | Tool router: cards, hybrid retrieval, reranker, co-usage graph | In progress; 95% recall gate met on the core suite, not on the hard one |
 | 3 | Exactly-once executor and fault injector | |
 | 4 | Multi-agent task board: leases, fencing tokens, verifier | |
 | 5 | Context manager, 500+ tasks, three model families | |
@@ -51,6 +51,14 @@ This runs locally, without a language model. The first run downloads a small emb
 ```sh
 pip install -e ".[dev,router]"
 toolstorm recall --suite hard --tools 50 1000
+```
+
+To add the reranker, train it first. It takes about 20 minutes on a laptop GPU. Without it, `recall`
+measures the router alone and says so.
+
+```sh
+pip install -e ".[dev,train]"
+toolstorm train-reranker
 ```
 
 `toolstorm/cards/` holds a card for every tool, written by a model. `toolstorm cards` writes the
