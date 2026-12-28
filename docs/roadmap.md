@@ -40,9 +40,54 @@ Gate: every checker verified.
 
 Gate: Recall@10 of at least 95% at 1,000 tools.
 
-- [ ] Tool cards, hybrid retrieval, reranker, co-usage graph
-- [ ] Embedding-only baseline
-- [ ] Hold out whole toolkits, and train the co-usage graph on a separate task split
+**Not met yet: 94.5% on the core suite and 89.4% on the hard suite.**
+
+- [x] Hybrid retrieval, tool families, lookups, co-usage graph
+- [x] Embedding-only baseline
+- [x] Separate task split: half of the templates (dev) to choose the settings and build the
+      co-usage graph, the other half (test) to report
+- [x] First reading on the test templates, measured once with the settings already committed
+      (`93b2f3b`). No model calls: the router is given the reference solution's history at each
+      step and has to show the next tool among 10.
+
+      | Suite | Tools | Embedding-only | Router | Router, first uses | Router, whole tasks |
+      |---|---|---|---|---|---|
+      | core | 50 | 94.9% | 98.8% | 96.2% | 91.0% |
+      | core | 200 | 72.8% | 97.7% | 92.9% | 83.0% |
+      | core | 500 | 58.3% | 96.0% | 87.4% | 70.0% |
+      | core | 1,000 | 27.3% | **94.5%** | 82.8% | 59.0% |
+      | hard | 50 | 95.6% | 94.2% | 80.0% | 50.0% |
+      | hard | 200 | 31.1% | 91.0% | 68.7% | 50.0% |
+      | hard | 500 | 26.5% | 89.4% | 63.3% | 50.0% |
+      | hard | 1,000 | 21.1% | **89.4%** | 63.3% | 50.0% |
+
+      The first two columns are Recall@10 over all steps. "First uses" counts only steps that need
+      a tool the run hasn't used yet. That is the harder and more telling number, because the
+      router keeps showing recent tools. "Whole tasks" are those where no step missed its tool.
+
+      Routing a step at 1,000 tools takes 36 ms (core) and 49 ms (hard) at p95 on a laptop CPU,
+      within the 100 ms target.
+- [x] What each stage adds, at 1,000 tools on the test templates (first uses, core / hard; the
+      full router has 82.8% / 63.3%)
+
+      | Removed | Core | Hard |
+      |---|---|---|
+      | Families | 69.3% | 43.3% |
+      | Lookups | 89.5% | 62.7% |
+      | Co-usage graph | 80.3% | 63.3% |
+      | Searching results | 82.8% | 63.3% |
+      | Keeping recent tools | 82.8% | 73.3% |
+
+      Lookups helped on the dev templates and hurt on the core test ones. Keeping recent tools
+      costs first uses on the hard suite, but without it recall over all steps falls to 68.2%
+      (core) and 82.3% (hard). Searching results made no difference here. These settings
+      stay as they are until new dev evidence supports a change: choosing them by this table would
+      turn the test templates into dev ones.
+- [ ] Tool cards written by a model
+- [ ] Cross-encoder reranker
+- [ ] `find_tools` fallback, and the router in the benchmark's runner
+- [ ] Hold out whole toolkits
+- [ ] Task success with the router against load-all
 
 ## Phase 3: executor and faults
 
@@ -87,5 +132,11 @@ Gate: an outsider reruns it.
 - **Tasks come from 32 core and 12 hard templates.** Instances of one template are alike, so they carry less
   information than unrelated tasks would. Confidence intervals resample tasks, not templates, and
   are too narrow for that reason.
+- **Router scores depend on few templates.** Each half has 16 core and 6 hard ones, so a single
+  template moves the hard score by several points.
+- **Router recall assumes a perfect run so far.** It follows the reference solution, and a real
+  agent may take another valid route or ask for a tool again.
+- **The router's rules were written on the dev templates of this benchmark**, whose tools share a
+  naming style. Real MCP servers will be messier.
 - **Selection and argument accuracy ignore reads.** A wrong lookup shows up in task success and in
   the count of look-alike calls, not in these two.

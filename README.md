@@ -8,7 +8,7 @@ The benchmark comes first, so every part of the runtime is measured from the day
 | Phase | What | Status |
 |---|---|---|
 | 1 | ToolStorm core: tools, 200 tasks, verified checkers, load-all baseline | Built; first readings on both suites |
-| 2 | Tool router: cards, hybrid retrieval, reranker, co-usage graph | Next |
+| 2 | Tool router: cards, hybrid retrieval, reranker, co-usage graph | In progress; 95% recall gate not met yet |
 | 3 | Exactly-once executor and fault injector | |
 | 4 | Multi-agent task board: leases, fencing tokens, verifier | |
 | 5 | Context manager, 500+ tasks, three model families | |
@@ -44,6 +44,18 @@ toolstorm run --model claude-opus-5-6 --tools 50 --limit 32 --budget-usd 5
 
 Add `--suite hard` for the hard suite. Replies are recorded in `recordings/`, so `--replay` repeats a run without API calls.
 
+### Measure the tool router
+
+This runs locally, without a language model. The first run downloads a small embedding model.
+
+```sh
+pip install -e ".[dev,router]"
+toolstorm recall --suite hard --tools 50 1000
+```
+
+It reports the dev templates by default. Use `--split test` only to report a finished change,
+never to choose settings.
+
 ### Use the tools from an MCP client
 
 ```sh
@@ -76,11 +88,13 @@ claude mcp add toolstorm -- /absolute/path/to/.venv/bin/toolstorm serve --tools 
 ## Layout
 
 ```
-switchboard/     the runtime (starts in Phase 2)
+switchboard/
+  router/        picks the tools to show at each step
 toolstorm/
   world.py       simulated state and diffs
   tools/         toolkits, look-alikes, MCP server
   tasks/         fixtures, templates, checkers, verification
+  recall.py      router recall, without a model
   runner/        agent loop, model clients, metrics, experiment grid
 tests/
 ```
