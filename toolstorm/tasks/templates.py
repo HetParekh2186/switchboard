@@ -47,12 +47,16 @@ class TemplateInfo:
 
 
 TEMPLATES: list[TemplateInfo] = []
+HARD_TEMPLATES: list[TemplateInfo] = []
+"""Filled by ``hard.py``."""
 
 
-def template(tier: TaskTier, count: int) -> Callable[[Template], Template]:
+def template(
+    tier: TaskTier, count: int, into: list[TemplateInfo] = TEMPLATES
+) -> Callable[[Template], Template]:
     def register(fn: Template) -> Template:
         name = getattr(fn, "__name__", "").replace("_", "-")
-        TEMPLATES.append(TemplateInfo(name, tier, count, fn))
+        into.append(TemplateInfo(name, tier, count, fn))
         return fn
 
     return register
