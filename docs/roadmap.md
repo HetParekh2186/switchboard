@@ -30,8 +30,10 @@ Gate: every checker verified.
       All three Haiku failures at 1,000 tools came from tools that use the sandbox by default.
       Its two failures at 50 tools were a wrong assignee and a wrong repo.
 - [ ] Full load-all baseline: all tasks, 3 seeds
-- [ ] Hand audit of a sample of prompts. Verification proves that a checker agrees with its gold
-      sequence. It can't show that the prompt asks for the same thing.
+- [x] Audit of 28 prompts, one per chain, long and hard template: [prompt-audit.md](prompt-audit.md).
+      It led to three changes, made after the readings above. Two hard prompts were reworded
+      (regional-order-total, hand-over-work), so their recorded runs used the old wording. Email
+      checkers now accept required details in the subject as well as the body.
 - [ ] GitHub toolkit against a local Gitea, to check that the simulated one behaves alike
 
 ## Phase 2: tool router

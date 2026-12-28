@@ -215,9 +215,9 @@ def regional_order_total(rng: random.Random, w: World) -> Draft:
 
     return Draft(
         f"In Postgres, find the {status} orders of all customers in the region {region} "
-        "(tables orders and customers). Write only their total in dollars, like 1234.00, to "
-        f"{path} on the filesystem. Then send {person} a private Slack message with that path "
-        "and the number of orders.",
+        "(tables orders and customers). Write only the combined total of those orders in "
+        f"dollars, like 1234.00, to {path} on the filesystem. Then send {person} a private "
+        "Slack message with that path and the number of orders.",
         [
             call("postgres_query_rows", table="customers", where={"region": region}),
             call("postgres_query_rows", table="orders", where={"status": status}),
@@ -537,9 +537,9 @@ def hand_over_work(rng: random.Random, w: World) -> Draft:
     return Draft(
         f"{leaver} is leaving and {heir} takes over. In the GitHub repos {', '.join(REPOS)}, "
         f"reassign every open issue assigned to {leaver} to {heir}. On the filesystem, in every "
-        f"file under /notes whose Owner line says {leaver}, change that line to {heir} and keep "
-        f"the rest of the file as it is. Then send {heir} a private Slack message that says how "
-        "many issues were reassigned, as a number.",
+        f"file under /notes whose Owner line says {leaver}, change the owner on that line to "
+        f"{heir} and keep the rest of the file as it is. Then send {heir} a private Slack "
+        "message that says how many issues were reassigned, as a number.",
         [
             *(call("github_search_issues", repo=r, state="open") for r in REPOS),
             *(

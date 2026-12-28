@@ -90,3 +90,19 @@ def test_a_trailing_newline_never_decides_a_task(ending: str) -> None:
         box = Toolbox(task.new_world(), build_catalog(50))
         replay(list(enumerate(gold)), box)
         assert task.grade(box.world) is None, task.id
+
+
+def test_required_details_may_be_in_the_email_subject() -> None:
+    task = BY_ID["bill-customer-01"]
+    args = task.gold[2].args
+    mail = replace(task.gold[2], args={**args, "subject": args["body"], "body": "See above."})
+    box = Toolbox(task.new_world(), build_catalog(50))
+    replay(list(enumerate([*task.gold[:2], mail])), box)
+    assert task.grade(box.world) is None
+
+
+def test_a_prescribed_subject_is_checked() -> None:
+    task = BY_ID["send-one-email-01"]
+    box = Toolbox(task.new_world(), build_catalog(50))
+    box.call("gmail_send_email", {**task.gold[0].args, "subject": "Something else"})
+    assert task.grade(box.world) == "wrong subject"

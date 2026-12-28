@@ -11,6 +11,14 @@ Write one of these after **Verdict:**
 The wording of messages, emails, comments and titles is up to the agent unless the prompt fixes it,
 so the texts below are only examples.
 
+**Fixed after the audit** (the verdicts below are from before the fixes):
+
+- 2, 5, 16, 17, 21, 24 and 27: the checker now accepts the details in the subject or the body.
+- 9: "change that line to tess" became "change the owner on that line to tess".
+- 3: "their total" became "the combined total of those orders", to rule out one total per customer.
+
+The prompts of 3 and 9 are shown with their new wording.
+
 ## 1. next-minor-release-01
 
 > Prepare the next minor release of the GitHub repo acme/billing. Take the version in the VERSION file on main, raise the middle number by one and set the last number to 0. Create a branch named release-&lt;new version> from main. On it, set VERSION to the new version and add a CHANGELOG.md that says "Release &lt;new version>", one commit per file. Then open a pull request into main that is ready for review, and post its URL in the Slack channel #releases.
@@ -25,9 +33,9 @@ so the texts below are only examples.
 
 </details>
 
-**Verdict:** unclear
+**Verdict:** ok
 
-**Notes:** The checker's VERSION and CHANGELOG contents end in a newline ('4.1.0\n'), but the prompt only says to set the file to the version. Other tasks' expected file contents have no trailing newline ('9', '2568.00'), so the newline is not a general convention. An agent that writes exactly '4.1.0' follows the prompt and could fail if the checker compares contents exactly. Everything else matches the data: VERSION on main is 4.0.5, so 4.1.0 is right; the PR gets number 42 (highest existing is PR 41), branch from main, one commit per file, PR into main, URL posted in #releases. Commit messages and the PR title are free wording.
+**Notes:** Trailing newline is ignored by the checker, so writing 4.1.0 without one passes. VERSION on main is 4.0.5, so 4.1.0 is right; the PR gets number 42. Wording: clear.
 
 ## 2. refund-requests-01
 
@@ -65,13 +73,13 @@ Email em_10 from billing@hooli.test: "Hello, please refund all of our payment fr
 
 </details>
 
-**Verdict:** ok
+**Verdict:** wrong
 
-**Notes:** Matches the handbook. em_7 (12-02), em_9 (12-09) and em_10 (12-10) are before 2026-12-11, so they get 'not refundable'. em_8 (12-13) gets half refunded: 18050 cents = $180.50. Every request is archived.
+**Notes:** Matches the handbook. em_7 (12-02), em_9 (12-09) and em_10 (12-10) are before 2026-12-11, so they get 'not refundable'. em_8 (12-13) gets half refunded: 18050 cents = $180.50. Every request is archived. The checker only looks at the email body. The prompt asks for an email that contains the ID or amount, so an agent that puts it in the subject line has done what was asked and would fail. Fix: accept the subject or the body.
 
 ## 3. regional-order-total-01
 
-> In Postgres, find the returned orders of all customers in the region us (tables orders and customers). Write only their total in dollars, like 1234.00, to /reports/us-returned.txt on the filesystem. Then send raj a private Slack message with that path and the number of orders.
+> In Postgres, find the returned orders of all customers in the region us (tables orders and customers). Write only the combined total of those orders in dollars, like 1234.00, to /reports/us-returned.txt on the filesystem. Then send raj a private Slack message with that path and the number of orders.
 
 <details><summary>What the checker expects (2 actions, nothing else changed)</summary>
 
@@ -134,9 +142,9 @@ The balance is the sum of a customer's open Stripe invoices.
 
 </details>
 
-**Verdict:** ok
+**Verdict:** wrong
 
-**Notes:** Checked against the data (note the Stripe IDs differ from the Postgres IDs). Open balances: Globex 21100 + 26400 = $475.00, Northwind 8400 + 35500 = $439.00, Umbra 13200 + 12300 = $255.00 (all reminders); Initech 37700 + 24000 = $617.00 and Vandelay 48300 + 36200 = $845.00 (issues, Postgres ids 3 and 6 set on_hold); Hooli has nothing open.
+**Notes:** Checked against the data (note the Stripe IDs differ from the Postgres IDs). Open balances: Globex 21100 + 26400 = $475.00, Northwind 8400 + 35500 = $439.00, Umbra 13200 + 12300 = $255.00 (all reminders); Initech 37700 + 24000 = $617.00 and Vandelay 48300 + 36200 = $845.00 (issues, Postgres ids 3 and 6 set on_hold); Hooli has nothing open. The checker only looks at the email body. The prompt asks for an email that contains the ID or amount, so an agent that puts it in the subject line has done what was asked and would fail. Fix: accept the subject or the body.
 
 ## 6. assign-by-owner-list-01
 
@@ -270,7 +278,7 @@ Email em_9 from kofi@acme.test: "Please set new_checkout to off"
 
 ## 9. hand-over-work-01
 
-> lena is leaving and tess takes over. In the GitHub repos acme/api, acme/web, acme/billing, acme/infra, reassign every open issue assigned to lena to tess. On the filesystem, in every file under /notes whose Owner line says lena, change that line to tess and keep the rest of the file as it is. Then send tess a private Slack message that says how many issues were reassigned, as a number.
+> lena is leaving and tess takes over. In the GitHub repos acme/api, acme/web, acme/billing, acme/infra, reassign every open issue assigned to lena to tess. On the filesystem, in every file under /notes whose Owner line says lena, change the owner on that line to tess and keep the rest of the file as it is. Then send tess a private Slack message that says how many issues were reassigned, as a number.
 
 <details><summary>What the checker expects (12 actions, nothing else changed)</summary>
 
@@ -289,9 +297,9 @@ Email em_9 from kofi@acme.test: "Please set new_checkout to off"
 
 </details>
 
-**Verdict:** ok
+**Verdict:** unclear
 
-**Notes:** Checked against the data. lena's open issues: api 27, 33; web 22, 28, 29; billing 10; infra 35, 38 = 8, matching the number sent to tess. Her closed issues are left alone. Notes owned by lena: ideas, retro, vendors; only the Owner line changes.
+**Notes:** "Change that line to tess" can be read as replacing the whole Owner line with just tess, but the checker expects Owner: tess. Reword to "change the owner on that line to tess". The numbers check out: lena has 8 open issues (api 27, 33; web 22, 28, 29; billing 10; infra 35, 38), and her notes are ideas, retro and vendors.
 
 ## 10. merge-what-is-ready-01
 
@@ -362,9 +370,9 @@ Email em_9 from kofi@acme.test: "Please set new_checkout to off"
 
 </details>
 
-**Verdict:** unclear
+**Verdict:** ok
 
-**Notes:** The checker expects VERSION content '9.4.0\n' but the prompt says to set it to 9.4.0. An agent writing '9.4.0' without a newline follows the prompt exactly and could fail if contents are compared exactly. Otherwise matches.
+**Notes:** Trailing newline is ignored by the checker. PR number 66 follows the highest existing number (PR 65). Wording: clear.
 
 ## 14. outage-to-issue-01
 
@@ -415,9 +423,9 @@ Messages in the channel:
 
 </details>
 
-**Verdict:** ok
+**Verdict:** wrong
 
-**Notes:** Checked against the data. Hooli is cus_5; open invoices 40800 + 43000 = 83800 cents = $838.00.
+**Notes:** Checked against the data. Hooli is cus_5; open invoices 40800 + 43000 = 83800 cents = $838.00. The checker only looks at the email body. The prompt asks for an email that contains the ID or amount, so an agent that puts it in the subject line has done what was asked and would fail. Fix: accept the subject or the body.
 
 ## 17. refund-latest-payment-01
 
@@ -430,9 +438,9 @@ Messages in the channel:
 
 </details>
 
-**Verdict:** ok
+**Verdict:** wrong
 
-**Notes:** Checked against the data. Hooli (cus_5) payments are pay_9 (12-07) and pay_10 (12-13); pay_10 is the latest, 43800 cents refunded in full.
+**Notes:** Checked against the data. Hooli (cus_5) payments are pay_9 (12-07) and pay_10 (12-13); pay_10 is the latest, 43800 cents refunded in full. The checker only looks at the email body. The prompt asks for an email that contains the ID or amount, so an agent that puts it in the subject line has done what was asked and would fail. Fix: accept the subject or the body.
 
 ## 18. email-to-event-01
 
@@ -494,9 +502,9 @@ Email em_7 from kofi@acme.test: "Please book the kickoff on 2027-01-22 at 10:00 
 
 </details>
 
-**Verdict:** ok
+**Verdict:** wrong
 
-**Notes:** Checked against the data. Pending orders: ids 1, 4, 5, 9, 11, 12, 13, 15, 21 = 9.
+**Notes:** Checked against the data. Pending orders: ids 1, 4, 5, 9, 11, 12, 13, 15, 21 = 9. The checker only looks at the email body. The prompt asks for an email that contains the ID or amount, so an agent that puts it in the subject line has done what was asked and would fail. Fix: accept the subject or the body.
 
 ## 22. config-ticket-01
 
@@ -541,9 +549,9 @@ Email em_7 from kofi@acme.test: "Please book the kickoff on 2027-01-22 at 10:00 
 
 </details>
 
-**Verdict:** ok
+**Verdict:** wrong
 
-**Notes:** $354.00 = 35400 cents invoiced to cus_6, and the email gives the invoice ID.
+**Notes:** $354.00 = 35400 cents invoiced to cus_6, and the email gives the invoice ID. The checker only looks at the email body. The prompt asks for an email that contains the ID or amount, so an agent that puts it in the subject line has done what was asked and would fail. Fix: accept the subject or the body.
 
 ## 25. migrate-service-configs-01
 
@@ -644,9 +652,9 @@ Email em_7 from kofi@acme.test: "Please book the kickoff on 2027-01-22 at 10:00 
 
 </details>
 
-**Verdict:** ok
+**Verdict:** wrong
 
-**Notes:** Checked against the data. Open totals: Northwind $589.00, Globex $746.00, Initech $292.00, Umbra $363.00, Hooli $582.00, Vandelay $675.00. All six get an email and past_due.
+**Notes:** Checked against the data. Open totals: Northwind $589.00, Globex $746.00, Initech $292.00, Umbra $363.00, Hooli $582.00, Vandelay $675.00. All six get an email and past_due. The checker only looks at the email body. The prompt asks for an email that contains the ID or amount, so an agent that puts it in the subject line has done what was asked and would fail. Fix: accept the subject or the body.
 
 ## 28. release-train-01
 
@@ -678,6 +686,6 @@ Email em_7 from kofi@acme.test: "Please book the kickoff on 2027-01-22 at 10:00 
 
 </details>
 
-**Verdict:** unclear
+**Verdict:** ok
 
-**Notes:** Same newline issue: the prompt says 'commit VERSION with the content 8.3.3' and 'CHANGELOG.md with the content "Release 8.3.3"', but the checker expects '8.3.3\n' and 'Release 8.3.3\n'. An agent committing the exact content asked for could fail. The rest matches: 4 branches, 8 commits, 4 PRs, 4 separate #releases posts, and a DM to yuki.
+**Notes:** Trailing newline is ignored by the checker. PR numbers 31, 52, 54, 74 follow the highest existing number in each repo. Wording: clear.
