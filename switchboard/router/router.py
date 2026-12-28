@@ -1,0 +1,181 @@
+"""Ranks tools for the next step of a task."""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+
+from switchboard.router.cousage import CoUsageGraph
+from switchboard.router.families import place_in_family
+from switchboard.router.lookups import lookups
+from switchboard.router.search import BM25, Dense, Embedder, Scores, reciprocal_ranks
+from switchboard.router.tools import ToolInfo, words
+
+
+@dataclass(frozen=True)
+class Step:
+    """A call the agent has already made."""
+
+    tool: str
+    result: str
+    ok: bool = True
+
+
+@dataclass(frozen=True)
+class RouterConfig:
+    """Every stage can be switched off to measure what it adds. The weights were chosen on
+    ToolStorm's dev templates."""
+
+    search: bool = True
+    """Search each part of the request, by meaning and keyword, on the servers it names. If
+    off, rank by similarity to the whole request and use no other stage."""
+    families: bool = True
+    """Show the plainest version of each tool before any other version."""
+    results: bool = True
+    """Also search for the instructions found in recent results."""
+    lookups: float = 0.8
+    """Score of a lookup, as a share of the score of the tool that needs it."""
+    read_first: float = 0.2
+    """Bonus for read-only tools on the first step."""
+    unused_server: float = 0.15
+    """Bonus for servers that the request names and the run hasn't used yet."""
+    graph: float = 0.3
+    sticky: int = 6
+    """Keep this many of the tools used last."""
+
+
+EMBEDDING_ONLY = RouterConfig(search=False)
+
+_SENTENCE = re.compile(r"(?<=[.;:!?])\s+|\n+")
+_CLAUSE = re.compile(r",\s+|\s+(?:and|then)\s+")
+
+
+def parts(text: str) -> list[str]:
+    """The whole text, its sentences and their clauses. Very short ones say too little."""
+    sentences = [s for s in _SENTENCE.split(text) if s.strip()]
+    clauses = [c for s in sentences for c in _CLAUSE.split(s)]
+    found = [text, *sentences, *(c for c in clauses if len(c.split()) >= 3)]
+    return list(dict.fromkeys(p.strip() for p in found))
+
+
+def instructions(result: str, min_words: int = 8) -> list[str]:
+    """Prose inside a tool result, such as a handbook page or the body of an email."""
+
+    def texts(value: Any) -> list[str]:
+        if isinstance(value, str):
+            return [value] if len(value.split()) >= min_words else []
+        inner = value.values() if isinstance(value, dict) else value
+        return [t for v in inner for t in texts(v)] if isinstance(value, dict | list) else []
+
+    try:
+        return texts(json.loads(result))
+    except ValueError:
+        return texts(result)
+
+
+def _confidence(similarity: Scores) -> float:
+    """0 for a part that matches nothing well ("as a number"), 1 for a clear one."""
+    return float(np.clip((similarity.max() - 0.5) / 0.25, 0, 1))
+
+
+class Router:
+    def __init__(
+        self,
+        tools: list[ToolInfo],
+        embedder: Embedder,
+        config: RouterConfig | None = None,
+        graph: CoUsageGraph | None = None,
+    ) -> None:
+        self.tools, self.config = tools, config or RouterConfig()
+        self.graph = graph or CoUsageGraph()
+        self._index = {t.name: i for i, t in enumerate(tools)}
+        self._dense = Dense([t.text for t in tools], embedder)
+        self._bm25 = BM25([t.full_text for t in tools])
+        self._lookups = lookups(tools)
+        place = place_in_family(tools, embedder) if self.config.families else [0] * len(tools)
+        self._place = np.array(place)
+        self._read_only = np.array([t.read_only for t in tools])
+        self._server_of = np.array([t.server for t in tools])
+        self._server_words = {t.server: words(t.server.replace("_", " ")) for t in tools}
+
+    def rank(self, task: str, history: list[Step] | None = None, k: int = 10) -> list[ToolInfo]:
+        """The ``k`` tools to show for the next step, best first."""
+        history = history or []
+        if not self.config.search:
+            score, kept = self._dense.scores([task])[0], []
+        else:
+            score = self._score(task, history)
+            recent = dict.fromkeys(s.tool for s in reversed(history) if s.ok)
+            known = [self._index[t] for t in recent if t in self._index]
+            kept = known[: self.config.sticky]
+        order = [int(i) for i in np.argsort(-score, kind="stable") if int(i) not in kept]
+        return [self.tools[i] for i in (kept + order)[:k]]
+
+    def _score(self, task: str, history: list[Step]) -> Scores:
+        config = self.config
+        named = self._named_servers(task)
+        match, servers = self._search(parts(task), named), list(named)
+        for step in history[-6:] if config.results else []:
+            for text in instructions(step.result) if step.ok else []:
+                mentioned = self._named_servers(text)
+                match = np.maximum(match, self._search(parts(text), mentioned or named))
+                servers += mentioned
+
+        score = np.maximum(match, config.lookups * self._lookup_scores(match))
+        if not history:
+            score = score + config.read_first * self._read_only
+        used = {self.tools[self._index[s.tool]].server for s in history if s.tool in self._index}
+        unused = [s for s in named if s not in used]
+        score = score + config.unused_server * np.isin(self._server_of, unused)
+        if history:
+            for name, probability in self.graph.after(history[-1].tool).items():
+                if name in self._index:
+                    score[self._index[name]] += config.graph * probability
+        # Other versions come after every plainest one, tools on other servers come last.
+        result: Scores = score - 10.0 * (self._place > 0) - 100.0 * ~self._on(servers)
+        return result
+
+    def _named_servers(self, text: str) -> list[str]:
+        """Servers whose full name appears in the text."""
+        padded = f" {' '.join(words(text))} "
+        return [s for s, name in self._server_words.items() if f" {' '.join(name)} " in padded]
+
+    def _on(self, servers: list[str]) -> Scores:
+        """Tools on these servers, or every tool if there are none."""
+        if not servers:
+            return np.ones(len(self.tools), dtype=bool)
+        return np.isin(self._server_of, servers)
+
+    def _search(self, queries: list[str], fallback: list[str]) -> Scores:
+        """How well each tool fits the part of the text it fits best: 1 if it is first for
+        a clear part, both by meaning and by keyword, falling towards 0."""
+        meaning = np.zeros(len(self.tools), dtype=np.float32)
+        keyword = np.zeros(len(self.tools), dtype=np.float32)
+        for query, similarity in zip(queries, self._dense.scores(queries), strict=True):
+            allowed = self._on(self._named_servers(query) or fallback)
+            similarity = np.where(allowed, similarity, 0)
+            sure = _confidence(similarity)
+            found = np.where(allowed, self._bm25.scores(query), 0)
+            meaning = np.maximum(meaning, sure * self._ranks(similarity))
+            keyword = np.maximum(keyword, sure * self._ranks(found))
+        result: Scores = (meaning + keyword) / 2
+        return result
+
+    def _ranks(self, score: Scores) -> Scores:
+        ranks = reciprocal_ranks(score, self._place == 0)
+        result: Scores = np.where(score > 0, ranks, 0)
+        return result
+
+    def _lookup_scores(self, likely: Scores) -> Scores:
+        """Pass the score of likely tools on to what they need, two lookups deep."""
+        found = np.zeros_like(likely)
+        for _ in range(2):
+            score = np.where(self._place == 0, np.maximum(likely, found), 0)
+            for index in np.argsort(-score)[:12]:
+                for reader in self._lookups[index]:
+                    found[reader] = max(found[reader], 0.9 * score[index])
+        return found
