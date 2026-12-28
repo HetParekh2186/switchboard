@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import json
 import random
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from typing import Any
 
 from toolstorm.runner.agent import Run
 from toolstorm.runner.models import PRICES, Usage, cost_usd
-from toolstorm.tasks.spec import GoldCall, Task, resolve
-from toolstorm.tools.spec import ToolClass
-from toolstorm.tools.toolbox import SUBMIT_ANSWER, CallRecord
+from toolstorm.tasks.spec import Task, resolve, same_items
+from toolstorm.tools.catalog import Catalog
+from toolstorm.tools.spec import ToolClass, ToolSpec
+from toolstorm.tools.toolbox import SUBMIT_ANSWER, CallRecord, Toolbox
+from toolstorm.world import ToolError, World
 
 
 @dataclass(frozen=True)
@@ -28,72 +32,176 @@ class Result:
     steps: int
     tokens_per_step: float
     selection: float
-    """Share of gold calls the agent made, in order, with the right tool or its alias."""
+    """Share of the gold steps that change something or submit an answer for which the agent
+    used a right tool, in any order. See ``credit``."""
     arguments: float | None
-    """Of those, the share whose exact-match arguments equal the gold ones."""
+    """Of those, the share where the call had the same effect as the gold step."""
     wrong_tool_calls: int
-    """Calls to a look-alike that isn't a correct form of any real tool."""
+    """Calls to a look-alike that neither acted as the real tool nor did a gold step."""
     duplicate_effects: int
     """Repeats of an identical successful call that isn't safe to repeat."""
     cost_usd: float
 
 
-def _canonical(record: CallRecord) -> str | None:
-    if record.name == SUBMIT_ANSWER:
-        return SUBMIT_ANSWER
-    if record.spec is None or not record.spec.is_correct_form:
-        return None
-    return record.spec.canonical
+Atom = tuple[str, str, str, str]
+"""One changed field: provider/table, row, field, new value."""
 
 
-def align(gold: list[str], made: list[str | None]) -> list[tuple[int, int]]:
-    """Longest common subsequence, as pairs of (gold index, call index)."""
-    size = [[0] * (len(made) + 1) for _ in range(len(gold) + 1)]
-    for i in reversed(range(len(gold))):
-        for j in reversed(range(len(made))):
-            size[i][j] = (
-                1 + size[i + 1][j + 1]
-                if gold[i] == made[j]
-                else max(size[i + 1][j], size[i][j + 1])
-            )
-    pairs, i, j = [], 0, 0
-    while i < len(gold) and j < len(made):
-        if gold[i] == made[j]:
-            pairs.append((i, j))
-            i, j = i + 1, j + 1
-        elif size[i + 1][j] >= size[i][j + 1]:
-            i += 1
+@dataclass(frozen=True)
+class _Step:
+    """A gold step that changes something, with the world as it was just before it."""
+
+    tool: str
+    spec: ToolSpec
+    args: dict[str, Any]
+    before: World
+    effect: frozenset[Atom]
+
+
+def _plain(value: Any) -> Any:
+    """Trailing whitespace is never a difference that matters."""
+    if isinstance(value, str):
+        return value.rstrip()
+    if isinstance(value, list):
+        return [_plain(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _plain(v) for k, v in value.items()}
+    return value
+
+
+def _effect(world: World, spec: ToolSpec, args: dict[str, Any]) -> frozenset[Atom]:
+    """What a call would change if it ran in this world. Empty if the tool refuses it."""
+    after = world.clone()
+    try:
+        spec.run(after, args)
+    except ToolError:
+        return frozenset()
+    atoms: set[Atom] = set()
+    for provider, tables in after.state.items():
+        old_tables = world.state.get(provider) or world.fixture[after.toolkit_of[provider]]
+        for table in old_tables.keys() | tables.keys():
+            old, new = old_tables.get(table, {}), tables.get(table, {})
+            where = f"{provider}/{table}"
+            atoms |= {(where, key, "", "removed") for key in old.keys() - new.keys()}
+            for key, row in new.items():
+                was = old.get(key)
+                if row == was:
+                    continue
+                atoms |= {
+                    (where, key, f, json.dumps(_plain(v), sort_keys=True))
+                    for f, v in row.items()
+                    if was is None or f not in was or was[f] != v
+                }
+    return frozenset(atoms)
+
+
+def _gold_steps(task: Task, catalog: Catalog) -> list[_Step]:
+    """Replay the gold run and keep the steps that change something."""
+    box = Toolbox(task.new_world(), catalog)
+    results: list[dict[str, Any] | None] = []
+    steps = []
+    for call in task.gold:
+        args = resolve(call.args, results)
+        spec = catalog.get(call.tool)
+        if spec is not None and spec.tool_class is not ToolClass.READ_ONLY:
+            before = box.world.clone()
+            steps.append(_Step(call.tool, spec, args, before, _effect(before, spec, args)))
+        record = box.call(call.tool, args)
+        results.append(record.content if record.ok else None)
+    return steps
+
+
+def _same_effect(step: _Step, call: CallRecord, allowed: frozenset[Atom] | None = None) -> bool:
+    """Would this call have done what the gold step did? With ``allowed`` it may do more,
+    as long as every extra change is one that the gold run makes too."""
+    if call.spec is None or not call.ok:
+        return False
+    made = _effect(step.before, call.spec, call.args)
+    # The agent picks its own wording, so give the gold step the same wording.
+    wording = {k: call.args[k] for k in step.spec.operation.free_text if k in call.args}
+    want = _effect(step.before, step.spec, {**step.args, **wording}) if wording else step.effect
+    if allowed is None:
+        return bool(want) and made == want
+    return bool(want) and want < made <= allowed | want
+
+
+@dataclass(frozen=True)
+class Credit:
+    steps: int
+    right_tool: int
+    right_arguments: int
+    calls: frozenset[int]
+    """Calls that did a gold step."""
+
+
+def credit(task: Task, calls: list[CallRecord], catalog: Catalog) -> Credit:
+    """Match gold steps to calls by effect, in any order.
+
+    Only steps that change something, or submit the answer, are scored. There are many
+    valid ways to look something up, so reads count for nothing here.
+    """
+    steps = _gold_steps(task, catalog)
+    used: set[int] = set()
+    todo: list[_Step] = []
+
+    def take(step: _Step, fits: Callable[[CallRecord], bool]) -> bool:
+        for j, call in enumerate(calls):
+            if j not in used and fits(call):
+                used.add(j)
+                return True
+        return False
+
+    # Identical calls first: they need no simulation.
+    for step in steps:
+        if not take(
+            step,
+            lambda c, s=step: c.ok and c.name == s.tool and c.args == s.args,  # type: ignore[misc]
+        ):
+            todo.append(step)
+    todo = [s for s in todo if not take(s, lambda c, s=s: _same_effect(s, c))]  # type: ignore[misc]
+    # One call may do several steps at once, like one update that covers six rows.
+    allowed = frozenset().union(*(s.effect for s in steps)) if steps else frozenset()
+    missed = []
+    for step in todo:
+        batch = next((j for j, c in enumerate(calls) if _same_effect(step, c, allowed)), None)
+        if batch is None:
+            missed.append(step)
         else:
-            j += 1
-    return pairs
-
-
-def _arguments_match(gold: GoldCall, record: CallRecord, results: list[dict | None]) -> bool:  # type: ignore[type-arg]
-    if gold.tool == SUBMIT_ANSWER:
-        return sorted(record.args.get("answer", [])) == sorted(gold.args["answer"])
-    assert record.spec is not None
-    op = record.spec.operation
-    want = resolve(gold.args, results)
-    return record.schema_ok and all(
-        record.args.get(k) == want.get(k)
-        for k in want.keys() | record.args.keys()
-        if k not in op.free_text
+            used.add(batch)
+    done, right_arguments = frozenset(used), len(steps) - len(missed)
+    # What is left: the right tool, called with the wrong arguments.
+    wrong_arguments = sum(
+        take(
+            s,
+            lambda c, s=s: (  # type: ignore[misc]
+                c.spec is not None
+                and c.spec.canonical == s.tool
+                and c.spec.acts_as_real(c.args, c.content)
+            ),
+        )
+        for s in missed
     )
+    total, right_tool = len(steps), right_arguments + wrong_arguments
+
+    gold_answer = next((g for g in task.gold if g.tool == SUBMIT_ANSWER), None)
+    if gold_answer:
+        total += 1
+        answers = [c.args for c in calls if c.name == SUBMIT_ANSWER and c.ok]
+        if answers:
+            right_tool += 1
+            right_arguments += same_items(answers[-1]["answer"], gold_answer.args["answer"])
+    return Credit(total, right_tool, right_arguments, done)
 
 
 def score(task: Task, run: Run, setup: str, model: str, tool_count: int, seed: int) -> Result:
     calls = run.toolbox.calls
-    pairs = align([g.tool for g in task.gold], [_canonical(c) for c in calls])
-    results: list[dict | None] = [None] * len(task.gold)  # type: ignore[type-arg]
-    for i, j in pairs:
-        results[i] = calls[j].content if calls[j].ok else None
-    matched = [_arguments_match(task.gold[i], calls[j], results) for i, j in pairs]
+    credited = credit(task, calls, run.toolbox.catalog)
 
     seen: set[str] = set()
     duplicates = 0
     for c in calls:
         unsafe = c.spec and c.spec.tool_class in (ToolClass.CHECKABLE, ToolClass.UNCHECKABLE)
-        if c.ok and unsafe:
+        if c.ok and unsafe and not c.content.get("dry_run"):
             key = repr((c.name, sorted(c.args.items(), key=lambda kv: kv[0])))
             duplicates += key in seen
             seen.add(key)
@@ -113,9 +221,14 @@ def score(task: Task, run: Run, setup: str, model: str, tool_count: int, seed: i
         failure=failure,
         steps=len(run.usages),
         tokens_per_step=sum(u.prompt for u in run.usages) / max(len(run.usages), 1),
-        selection=len(pairs) / len(task.gold),
-        arguments=sum(matched) / len(matched) if matched else None,
-        wrong_tool_calls=sum(c.spec is not None and not c.spec.is_correct_form for c in calls),
+        selection=credited.right_tool / credited.steps,
+        arguments=(credited.right_arguments / credited.right_tool if credited.right_tool else None),
+        wrong_tool_calls=sum(
+            c.spec is not None
+            and not c.spec.acts_as_real(c.args, c.content)
+            and j not in credited.calls
+            for j, c in enumerate(calls)
+        ),
         duplicate_effects=duplicates,
         cost_usd=_cost(model, run.usages),
     )
