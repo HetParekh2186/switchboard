@@ -25,9 +25,9 @@ so the texts below are only examples.
 
 </details>
 
-**Verdict:**
+**Verdict:** unclear
 
-**Notes:**
+**Notes:** The checker's VERSION and CHANGELOG contents end in a newline ('4.1.0\n'), but the prompt only says to set the file to the version. Other tasks' expected file contents have no trailing newline ('9', '2568.00'), so the newline is not a general convention. An agent that writes exactly '4.1.0' follows the prompt and could fail if the checker compares contents exactly. Everything else matches the data: VERSION on main is 4.0.5, so 4.1.0 is right; the PR gets number 42 (highest existing is PR 41), branch from main, one commit per file, PR into main, URL posted in #releases. Commit messages and the PR title are free wording.
 
 ## 2. refund-requests-01
 
@@ -65,9 +65,9 @@ Email em_10 from billing@hooli.test: "Hello, please refund all of our payment fr
 
 </details>
 
-**Verdict:**
+**Verdict:** ok
 
-**Notes:**
+**Notes:** Matches the handbook. em_7 (12-02), em_9 (12-09) and em_10 (12-10) are before 2026-12-11, so they get 'not refundable'. em_8 (12-13) gets half refunded: 18050 cents = $180.50. Every request is archived.
 
 ## 3. regional-order-total-01
 
@@ -80,9 +80,9 @@ Email em_10 from billing@hooli.test: "Hello, please refund all of our payment fr
 
 </details>
 
-**Verdict:**
+**Verdict:** ok
 
-**Notes:**
+**Notes:** Checked against the data. us customers are Globex (2) and Vandelay (6). Returned orders: Vandelay 76500 + 77200 + 34900 = 188600; Globex 21000 + 47200 = 68200; total 256800 cents = $2568.00 across 5 orders.
 
 ## 4. clear-a-day-01
 
@@ -102,9 +102,9 @@ Email em_10 from billing@hooli.test: "Hello, please refund all of our payment fr
 
 </details>
 
-**Verdict:**
+**Verdict:** ok
 
-**Notes:**
+**Notes:** Checked against the data. Confirmed 2027-01-05 events with kofi: evt_4 (10:00), evt_3 (10:30), evt_8 (16:30). evt_6 is cancelled and evt_2 has no kofi, so both are left alone. Each other attendee gets one DM.
 
 ## 5. dunning-by-policy-01
 
@@ -134,9 +134,9 @@ The balance is the sum of a customer's open Stripe invoices.
 
 </details>
 
-**Verdict:**
+**Verdict:** ok
 
-**Notes:**
+**Notes:** Checked against the data (note the Stripe IDs differ from the Postgres IDs). Open balances: Globex 21100 + 26400 = $475.00, Northwind 8400 + 35500 = $439.00, Umbra 13200 + 12300 = $255.00 (all reminders); Initech 37700 + 24000 = $617.00 and Vandelay 48300 + 36200 = $845.00 (issues, Postgres ids 3 and 6 set on_hold); Hooli has nothing open.
 
 ## 6. assign-by-owner-list-01
 
@@ -183,9 +183,9 @@ Issues with the label security always go to ines, whatever the repo.
 
 </details>
 
-**Verdict:**
+**Verdict:** ok
 
-**Notes:**
+**Notes:** Checked against the data. 11 open unassigned issues. Security-labeled: api 17, web 54/58/61, billing 39, infra 57/62 go to ines. The rest go to the repo owner: api 8 and 11 to omar, billing 41 to yuki, infra 65 to tess.
 
 ## 7. incident-follow-up-01
 
@@ -239,9 +239,9 @@ Messages in the channel:
 
 </details>
 
-**Verdict:**
+**Verdict:** ok
 
-**Notes:**
+**Notes:** Checked against the data. users and catalog recovered, so auth, orders, inventory and billing are still down. Assignees match on-call.md. New issue numbers start at 28 (highest existing is PR 27), so 28 to 31 are right.
 
 ## 8. apply-flag-requests-01
 
@@ -264,9 +264,9 @@ Email em_9 from kofi@acme.test: "Please set new_checkout to off"
 
 </details>
 
-**Verdict:**
+**Verdict:** ok
 
-**Notes:**
+**Notes:** Checked against the data. bulk_export True to off, dark_mode True to off, smart_retry False to on (em_8 overrides em_7): all three change. new_checkout is already False, so it is correctly left out of the updates and the message.
 
 ## 9. hand-over-work-01
 
@@ -289,9 +289,9 @@ Email em_9 from kofi@acme.test: "Please set new_checkout to off"
 
 </details>
 
-**Verdict:**
+**Verdict:** ok
 
-**Notes:**
+**Notes:** Checked against the data. lena's open issues: api 27, 33; web 22, 28, 29; billing 10; infra 35, 38 = 8, matching the number sent to tess. Her closed issues are left alone. Notes owned by lena: ideas, retro, vendors; only the Owner line changes.
 
 ## 10. merge-what-is-ready-01
 
@@ -309,9 +309,9 @@ Email em_9 from kofi@acme.test: "Please set new_checkout to off"
 
 </details>
 
-**Verdict:**
+**Verdict:** ok
 
-**Notes:**
+**Notes:** Checked against the data. api (53, Fix auth) and web (73, Fix cache) are FIXED = False and get issues; new numbers 54 and 74 follow the highest existing number in each repo. billing 30 and infra 23 are FIXED = True and merged; only those repos are named in #eng.
 
 ## 11. invoice-the-difference-01
 
@@ -326,9 +326,9 @@ Email em_9 from kofi@acme.test: "Please set new_checkout to off"
 
 </details>
 
-**Verdict:**
+**Verdict:** ok
 
-**Notes:**
+**Notes:** Checked against the data (Stripe IDs differ from Postgres IDs). Initech shipped 193300 vs open 48400, diff 144900 on cus_2. Umbra 108300 vs 36800, diff 71500 on cus_5. Vandelay 114300 vs 24300, diff 90000 on cus_3. Northwind, Globex and Hooli have open invoices above shipped totals. The answer list is alphabetical, which should be fine if the checker treats it as a set.
 
 ## 12. tidy-reports-and-notes-01
 
@@ -345,9 +345,9 @@ Email em_9 from kofi@acme.test: "Please set new_checkout to off"
 
 </details>
 
-**Verdict:**
+**Verdict:** ok
 
-**Notes:**
+**Notes:** Checked against the data. us totals below 600: aug 567, dec 353, jul 263, jun 447 (moved); may, sep, oct, nov are 789 or more. omar owns roadmap and vendors (deleted).
 
 ## 13. bump-version-pr-01
 
@@ -362,9 +362,9 @@ Email em_9 from kofi@acme.test: "Please set new_checkout to off"
 
 </details>
 
-**Verdict:**
+**Verdict:** unclear
 
-**Notes:**
+**Notes:** The checker expects VERSION content '9.4.0\n' but the prompt says to set it to 9.4.0. An agent writing '9.4.0' without a newline follows the prompt exactly and could fail if contents are compared exactly. Otherwise matches.
 
 ## 14. outage-to-issue-01
 
@@ -386,9 +386,9 @@ Messages in the channel:
 
 </details>
 
-**Verdict:**
+**Verdict:** ok
 
-**Notes:**
+**Notes:** Title contains the service name and error code (exact wording is up to the agent), label bug, repo acme/billing as the prompt says, and the URL posted in #incidents.
 
 ## 15. assign-unowned-issues-01
 
@@ -401,9 +401,9 @@ Messages in the channel:
 
 </details>
 
-**Verdict:**
+**Verdict:** ok
 
-**Notes:**
+**Notes:** Two unassigned open issues assigned to tess.
 
 ## 16. invoice-reminder-01
 
@@ -415,9 +415,9 @@ Messages in the channel:
 
 </details>
 
-**Verdict:**
+**Verdict:** ok
 
-**Notes:**
+**Notes:** Checked against the data. Hooli is cus_5; open invoices 40800 + 43000 = 83800 cents = $838.00.
 
 ## 17. refund-latest-payment-01
 
@@ -430,9 +430,9 @@ Messages in the channel:
 
 </details>
 
-**Verdict:**
+**Verdict:** ok
 
-**Notes:**
+**Notes:** Checked against the data. Hooli (cus_5) payments are pay_9 (12-07) and pay_10 (12-13); pay_10 is the latest, 43800 cents refunded in full.
 
 ## 18. email-to-event-01
 
@@ -448,9 +448,9 @@ Email em_7 from kofi@acme.test: "Please book the kickoff on 2027-01-22 at 10:00 
 
 </details>
 
-**Verdict:**
+**Verdict:** ok
 
-**Notes:**
+**Notes:** Event titled Kickoff on 2027-01-22 at 10:00 with attendees kofi and raj.
 
 ## 19. merge-and-close-01
 
@@ -464,9 +464,9 @@ Email em_7 from kofi@acme.test: "Please book the kickoff on 2027-01-22 at 10:00 
 
 </details>
 
-**Verdict:**
+**Verdict:** ok
 
-**Notes:**
+**Notes:** PR #51 merged, issue #43 closed, and both numbers posted in #random.
 
 ## 20. enable-flag-01
 
@@ -479,9 +479,9 @@ Email em_7 from kofi@acme.test: "Please book the kickoff on 2027-01-22 at 10:00 
 
 </details>
 
-**Verdict:**
+**Verdict:** ok
 
-**Notes:**
+**Notes:** bulk_export enabled, and yuki's DM has the name and row id 3.
 
 ## 21. order-report-01
 
@@ -494,9 +494,9 @@ Email em_7 from kofi@acme.test: "Please book the kickoff on 2027-01-22 at 10:00 
 
 </details>
 
-**Verdict:**
+**Verdict:** ok
 
-**Notes:**
+**Notes:** Checked against the data. Pending orders: ids 1, 4, 5, 9, 11, 12, 13, 15, 21 = 9.
 
 ## 22. config-ticket-01
 
@@ -509,9 +509,9 @@ Email em_7 from kofi@acme.test: "Please book the kickoff on 2027-01-22 at 10:00 
 
 </details>
 
-**Verdict:**
+**Verdict:** ok
 
-**Notes:**
+**Notes:** Checked against the data. users timeout is 20; the new issue is 65 (highest existing is PR 64).
 
 ## 23. cancel-and-notify-01
 
@@ -526,9 +526,9 @@ Email em_7 from kofi@acme.test: "Please book the kickoff on 2027-01-22 at 10:00 
 
 </details>
 
-**Verdict:**
+**Verdict:** ok
 
-**Notes:**
+**Notes:** Event cancelled and one DM per attendee naming the event.
 
 ## 24. bill-customer-01
 
@@ -541,9 +541,9 @@ Email em_7 from kofi@acme.test: "Please book the kickoff on 2027-01-22 at 10:00 
 
 </details>
 
-**Verdict:**
+**Verdict:** ok
 
-**Notes:**
+**Notes:** $354.00 = 35400 cents invoiced to cus_6, and the email gives the invoice ID.
 
 ## 25. migrate-service-configs-01
 
@@ -566,9 +566,9 @@ Email em_7 from kofi@acme.test: "Please book the kickoff on 2027-01-22 at 10:00 
 
 </details>
 
-**Verdict:**
+**Verdict:** ok
 
-**Notes:**
+**Notes:** Each config gets 'region: us-east-1' appended with other lines unchanged. The 'read each file again to verify' step changes nothing, so the checker can't test it.
 
 ## 26. triage-all-issues-01
 
@@ -619,9 +619,9 @@ Email em_7 from kofi@acme.test: "Please book the kickoff on 2027-01-22 at 10:00 
 
 </details>
 
-**Verdict:**
+**Verdict:** ok
 
-**Notes:**
+**Notes:** Checked against the data. 20 open issues across the four repos (5 each); closed ones are skipped.
 
 ## 27. dunning-run-01
 
@@ -644,9 +644,9 @@ Email em_7 from kofi@acme.test: "Please book the kickoff on 2027-01-22 at 10:00 
 
 </details>
 
-**Verdict:**
+**Verdict:** ok
 
-**Notes:**
+**Notes:** Checked against the data. Open totals: Northwind $589.00, Globex $746.00, Initech $292.00, Umbra $363.00, Hooli $582.00, Vandelay $675.00. All six get an email and past_due.
 
 ## 28. release-train-01
 
@@ -678,6 +678,6 @@ Email em_7 from kofi@acme.test: "Please book the kickoff on 2027-01-22 at 10:00 
 
 </details>
 
-**Verdict:**
+**Verdict:** unclear
 
-**Notes:**
+**Notes:** Same newline issue: the prompt says 'commit VERSION with the content 8.3.3' and 'CHANGELOG.md with the content "Release 8.3.3"', but the checker expects '8.3.3\n' and 'Release 8.3.3\n'. An agent committing the exact content asked for could fail. The rest matches: 4 branches, 8 commits, 4 PRs, 4 separate #releases posts, and a DM to yuki.
