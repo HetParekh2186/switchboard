@@ -123,8 +123,26 @@ Gate: Recall@10 of at least 95% at 1,000 tools.
       On the dev templates at 1,000 tools it raised first uses from 94.0% to 96.4% (core) and from
       89.3% to 91.3% (hard). p95 went from about 30 ms to 138 ms (core) and 115 ms (hard) on a
       laptop CPU. A 2-layer model was faster but no better than having no reranker.
-- [ ] More hard templates for dev. The six there are now are too few to tune on: gains on them
-      don't carry over to the test ones.
+- [x] 12 more hard templates for dev (60 tasks, `--suite hard-dev`). The six dev ones in the hard
+      suite were too few to tune on: gains on them didn't carry over to the test ones. The new
+      ones are a set of their own, so the hard suite and its readings stay as they are.
+
+      First reading, with the router unchanged since `4c724c8` and the templates committed first
+      (`b91878d`). The co-usage graph hasn't seen them either:
+
+      | Tools | All steps | First uses | Whole tasks |
+      |---|---|---|---|
+      | 50 | 96.1% | 91.0% | 63.3% |
+      | 200 | 92.8% | 83.4% | 45.0% |
+      | 500 | 91.8% | 81.0% | 25.0% |
+      | 1,000 | **92.5%** | 82.8% | 33.3% |
+
+      At 1,000 tools the router without the reranker gets 91.1% / 79.3%, and embedding-only
+      24.1% / 19.0%. All 50 misses at 1,000 tools are first uses, from 9 of the 12 templates, and
+      45 of them are tools that read or search. In one task per template, the missed tool ranked
+      between 11 and 15 in seven of nine cases, and 21 and 31 in the other two: tools for later
+      steps and close relatives of tools already shown took the ten places.
+- [ ] Get those reading and searching tools into the ten shown, judged on all 18 hard dev templates
 - [ ] Reranker under 100 ms at p95
 - [ ] `find_tools` fallback, and the router in the benchmark's runner
 - [ ] Hold out whole toolkits
@@ -174,7 +192,10 @@ Gate: an outsider reruns it.
   information than unrelated tasks would. Confidence intervals resample tasks, not templates, and
   are too narrow for that reason.
 - **Router scores depend on few templates.** Each half has 16 core and 6 hard ones, so a single
-  template moves the hard score by several points.
+  template moves the hard score by several points. The 12 extra hard ones help to choose settings,
+  but the reported hard score still rests on 6.
+- **The extra hard templates have had no hand check and no run with a model.** Their checkers are
+  verified like all others. The same author wrote them and the router, before measuring.
 - **The test templates have been used twice**, once per router version. Each further use makes them
   a little less of a surprise.
 - **The trained reranker is not in git** (23 MB). `toolstorm train-reranker` makes a new one, which
