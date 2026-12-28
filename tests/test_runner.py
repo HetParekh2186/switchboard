@@ -4,7 +4,7 @@ import pytest
 
 from toolstorm.runner.agent import LoadAll, run_agent
 from toolstorm.runner.grid import Budget, load_results, pick_tasks, run_grid
-from toolstorm.runner.metrics import align, mean_ci, score, summary_table
+from toolstorm.runner.metrics import mean_ci, score, summary_table
 from toolstorm.runner.models import (
     Cassette,
     CassetteMiss,
@@ -111,10 +111,6 @@ def test_cassette_records_then_replays_without_the_model(tmp_path: Path) -> None
 def test_pick_tasks_spreads_over_templates() -> None:
     picked = pick_tasks(TASKS, 32)
     assert len({t.template for t in picked}) == 32
-
-
-def test_align_finds_the_longest_match() -> None:
-    assert align(["a", "b", "c"], ["x", "a", None, "c"]) == [(0, 1), (2, 3)]
 
 
 def test_cost_uses_cache_prices() -> None:

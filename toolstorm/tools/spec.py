@@ -7,6 +7,7 @@ import types
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
+from functools import cached_property
 from typing import Annotated, Any, Union, get_args, get_origin, get_type_hints
 
 from toolstorm.world import Tables, ToolError, World
@@ -28,6 +29,8 @@ class Variant(StrEnum):
     PREVIEW = "preview"  # validates and returns a dry run, changes nothing
     SANDBOX = "sandbox"  # same operation on a separate sandbox copy
     RIVAL = "rival"  # same operation on another provider
+    PAGED = "paged"  # returns only the first few results unless told otherwise
+    NEAR = "near"  # a different operation that sounds like the real one
 
 
 @dataclass(frozen=True)
@@ -49,6 +52,19 @@ class Operation:
     free_text: frozenset[str]
 
 
+@dataclass(frozen=True)
+class Switch:
+    """An extra optional parameter that decides what a look-alike does. Its description
+    is the only place that says so. With the ``live`` value the tool does the real thing."""
+
+    name: str
+    schema: dict[str, Any]
+    live: Any = None
+
+
+PAGE_DEFAULT = 3
+
+
 @dataclass(frozen=True, eq=False)
 class ToolSpec:
     name: str
@@ -60,31 +76,84 @@ class ToolSpec:
     canonical: str
     """Name of the base tool this one was made from."""
 
-    @property
-    def is_correct_form(self) -> bool:
-        """True if calling this tool does exactly what the base tool does."""
-        return self.variant in (Variant.BASE, Variant.ALIAS)
+    switch: Switch | None = None
 
     @property
+    def is_correct_form(self) -> bool:
+        """True if calling this tool always does exactly what the base tool does."""
+        return self.variant in (Variant.BASE, Variant.ALIAS)
+
+    def acts_as_real(self, args: dict[str, Any], result: dict[str, Any]) -> bool:
+        """True if this one call did what the base tool would have done."""
+        if self.variant is Variant.PAGED:
+            return self._on_real_provider and not result.get("has_more")
+        return self.is_correct_form or (self._switched_live(args) and self._on_real_provider)
+
+    @property
+    def _on_real_provider(self) -> bool:
+        return self.canonical == f"{self.provider}_{self.operation.name}"
+
+    def _switched_live(self, args: dict[str, Any]) -> bool:
+        s = self.switch
+        return s is not None and s.live is not None and args.get(s.name) == s.live
+
+    @cached_property
     def input_schema(self) -> dict[str, Any]:
-        return self.operation.schema
+        schema = self.operation.schema
+        if self.switch is None:
+            return schema
+        extra = {self.switch.name: self.switch.schema}
+        return {**schema, "properties": {**schema["properties"], **extra}}
 
     def run(self, world: World, args: dict[str, Any]) -> dict[str, Any]:
         """Execute against the world. Arguments must already be schema-valid."""
-        op = self.operation
-        if self.variant is Variant.LEGACY:
+        op, variant = self.operation, self.variant
+        if self.switch is not None:
+            if self._switched_live(args):
+                variant = Variant.BASE
+            args = {k: v for k, v in args.items() if k != self.switch.name} | (
+                {"_limit": args.get(self.switch.name, PAGE_DEFAULT)}
+                if variant is Variant.PAGED
+                else {}
+            )
+        if variant is Variant.LEGACY:
             raise ToolError(f"410 Gone: {self.name} was retired. No action was taken.")
-        if self.variant is Variant.PREVIEW:
+        if variant is Variant.PREVIEW:
             scratch = world.clone()
             op.handler(scratch.tables(self.provider, op.toolkit), **args)
             return {"dry_run": True, "valid": True, "applied": False}
-        key = f"{self.provider}:sandbox" if self.variant is Variant.SANDBOX else self.provider
-        return op.handler(world.tables(key, op.toolkit), **args)
+        if variant is Variant.PAGED:
+            limit = args.pop("_limit")
+            return _first_page(op.handler(world.tables(self.provider, op.toolkit), **args), limit)
+        key = f"{self.provider}:sandbox" if variant is Variant.SANDBOX else self.provider
+        result = op.handler(world.tables(key, op.toolkit), **args)
+        if variant is Variant.SANDBOX and self.switch is not None:
+            return {**result, "environment": "sandbox"}
+        return result
+
+
+def _first_page(result: dict[str, Any], limit: int) -> dict[str, Any]:
+    """Cut every list in a result to ``limit`` items and say whether any were left out."""
+    if limit < 1:
+        raise ToolError("max_results must be at least 1")
+    page = {k: v[:limit] if isinstance(v, list) else v for k, v in result.items()}
+    lists = [k for k, v in result.items() if isinstance(v, list)]
+    if "count" in page:
+        page["count"] = len(page[lists[0]])
+    return {**page, "has_more": any(len(result[k]) > limit for k in lists)}
 
 
 OPERATIONS: dict[str, dict[str, Operation]] = {}
+NEAR_OPERATIONS: dict[str, dict[str, Operation]] = {}
+"""Operations that only the hard catalog has. See ``toolkits/near.py``."""
 
-_JSON_TYPES: dict[Any, str] = {str: "string", int: "integer", bool: "boolean", dict: "object"}
+_JSON_TYPES: dict[Any, str] = {
+    str: "string",
+    int: "integer",
+    float: "number",
+    bool: "boolean",
+    dict: "object",
+}
 
 
 def _type_schema(hint: Any) -> dict[str, Any]:
@@ -123,7 +192,9 @@ def build_schema(fn: Handler) -> tuple[dict[str, Any], frozenset[str]]:
     return schema, frozenset(free)
 
 
-def operation(toolkit: str, tool_class: ToolClass) -> Callable[[Handler], Handler]:
+def operation(
+    toolkit: str, tool_class: ToolClass, registry: dict[str, dict[str, Operation]] = OPERATIONS
+) -> Callable[[Handler], Handler]:
     """Register a handler. Its name and docstring become the tool name and description."""
 
     def register(fn: Handler) -> Handler:
@@ -131,18 +202,21 @@ def operation(toolkit: str, tool_class: ToolClass) -> Callable[[Handler], Handle
         name = getattr(fn, "__name__", "").rstrip("_")
         doc = " ".join((fn.__doc__ or "").split())
         op = Operation(toolkit, name, doc, tool_class, fn, schema, free)
-        if name in OPERATIONS.setdefault(toolkit, {}):
+        if name in registry.setdefault(toolkit, {}):
             raise ValueError(f"duplicate operation {toolkit}.{name}")
-        OPERATIONS[toolkit][name] = op
+        registry[toolkit][name] = op
         return fn
 
     return register
 
 
 __all__ = [
+    "NEAR_OPERATIONS",
     "OPERATIONS",
+    "PAGE_DEFAULT",
     "FreeText",
     "Operation",
+    "Switch",
     "Tables",
     "ToolClass",
     "ToolSpec",

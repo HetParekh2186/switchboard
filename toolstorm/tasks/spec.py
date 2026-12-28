@@ -17,6 +17,7 @@ class TaskTier(StrEnum):
     SINGLE = "single"
     CHAIN = "chain"
     LONG = "long"
+    HARD = "hard"  # the hard suite: 4 to 60 calls with conditions and lookups
 
 
 @dataclass(frozen=True)
@@ -87,9 +88,8 @@ class Outcome:
         self._answer_claimed = True
         if not self._answers:
             self._fail("no answer was submitted")
-        got = sorted(_normalize(item) for item in self._answers[-1])
-        want = sorted(_normalize(str(item)) for item in expected)
-        if got != want:
+        got, want = self._answers[-1], [str(item) for item in expected]
+        if not same_items(got, want):
             self._fail(f"answer is {got}, expected {want}")
 
     def expect(self, condition: bool, message: str) -> None:
@@ -106,6 +106,10 @@ class Outcome:
 
 def _normalize(item: str) -> str:
     return item.strip().strip("#").strip().lower()
+
+
+def same_items(got: list[str], want: list[str]) -> bool:
+    return sorted(map(_normalize, got)) == sorted(map(_normalize, want))
 
 
 Checker = Callable[[Outcome], None]

@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 
 from toolstorm.tasks.spec import GoldCall, Task, replay
 from toolstorm.tools.catalog import PROVIDERS, Catalog, all_tools
-from toolstorm.tools.spec import ToolClass
+from toolstorm.tools.spec import ToolClass, ToolSpec, Variant
 from toolstorm.tools.toolbox import SUBMIT_ANSWER, Toolbox
 from toolstorm.world import World
 
@@ -42,6 +42,19 @@ def _on_rival(call: GoldCall, catalog: Catalog) -> GoldCall:
     return replace(call, tool=f"{rival}_{spec.operation.name}")
 
 
+def _lookalikes(call: GoldCall, catalog: Catalog) -> Iterator[ToolSpec]:
+    """Tools on the same provider that accept these arguments but aren't the real tool."""
+    real = catalog.get(call.tool)
+    assert real is not None
+    for tool in catalog.tools:
+        if tool.provider != real.provider or tool.is_correct_form:
+            continue
+        schema = tool.input_schema
+        fits = set(schema["required"]) <= set(call.args) <= set(schema["properties"])
+        if tool.canonical == real.name or (tool.variant is Variant.NEAR and fits):
+            yield tool
+
+
 def broken_solutions(task: Task, catalog: Catalog) -> Iterator[tuple[str, Steps]]:
     """Realistic ways to get this task wrong, one mistake at a time."""
     steps = list(enumerate(task.gold))
@@ -61,6 +74,12 @@ def broken_solutions(task: Task, catalog: Catalog) -> Iterator[tuple[str, Steps]
             f"uses the wrong provider in {label}",
             [(i, rival if i == index else c) for i, c in steps],
         )
+        for tool in _lookalikes(call, catalog):
+            fake = replace(call, tool=tool.name)
+            yield (
+                f"uses {tool.name} in {label}",
+                [(i, fake if i == index else c) for i, c in steps],
+            )
 
 
 def extra_effect_solutions(task: Task, catalog: Catalog) -> Iterator[tuple[str, Steps]]:
@@ -90,7 +109,8 @@ def verify_task(task: Task, catalog: Catalog) -> list[Problem]:
 
     for name, steps in broken_solutions(task, catalog):
         broken, _ = _run(task, steps, catalog)
-        if task.grade(broken) is None:
+        # A near miss can do the right thing when it gets the right arguments.
+        if task.grade(broken) is None and not _same_result(broken, world):
             problems.append(Problem(task.id, name, "accepted a broken solution"))
     for name, steps in extra_effect_solutions(task, catalog):
         extra, _ = _run(task, steps, catalog)
@@ -100,6 +120,10 @@ def verify_task(task: Task, catalog: Catalog) -> list[Problem]:
     return problems
 
 
-def verify_all(tasks: list[Task]) -> list[Problem]:
-    catalog = Catalog(tuple(all_tools()))
+def _same_result(a: World, b: World) -> bool:
+    return a.diff() == b.diff() and a.answers == b.answers
+
+
+def verify_all(tasks: list[Task], suite: str = "core") -> list[Problem]:
+    catalog = Catalog(tuple(all_tools(suite)))
     return [problem for task in tasks for problem in verify_task(task, catalog)]

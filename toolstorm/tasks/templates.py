@@ -47,12 +47,16 @@ class TemplateInfo:
 
 
 TEMPLATES: list[TemplateInfo] = []
+HARD_TEMPLATES: list[TemplateInfo] = []
+"""Filled by ``hard.py``."""
 
 
-def template(tier: TaskTier, count: int) -> Callable[[Template], Template]:
+def template(
+    tier: TaskTier, count: int, into: list[TemplateInfo] = TEMPLATES
+) -> Callable[[Template], Template]:
     def register(fn: Template) -> Template:
         name = getattr(fn, "__name__", "").replace("_", "-")
-        TEMPLATES.append(TemplateInfo(name, tier, count, fn))
+        into.append(TemplateInfo(name, tier, count, fn))
         return fn
 
     return register
@@ -99,7 +103,9 @@ def _expect_message(o: Outcome, to: str, *parts: object) -> None:
 
 
 def _expect_email(row: Row, to: str, *parts: object) -> bool:
-    return bool(row["folder"] == "sent" and row["to"] == to and has(*parts)(row["body"]))
+    """Sent to the right address, with every part somewhere in the subject or the body."""
+    text = f"{row['subject']}\n{row['body']}"
+    return bool(row["folder"] == "sent" and row["to"] == to and has(*parts)(text))
 
 
 # --- Single call -----------------------------------------------------------------
@@ -276,12 +282,17 @@ def send_one_email(rng: random.Random, w: World) -> Draft:
     to = f"{rng.choice(PEOPLE)}@acme.test"
     topic = rng.choice(["badge", "parking spot", "laptop", "visitor pass"])
     body = f"Your {topic} is ready for pickup"
+
+    def check(o: Outcome) -> None:
+        [mail] = o.created("gmail/emails")
+        o.expect(_expect_email(mail, to), "wrong recipient or folder")
+        o.expect(mail["subject"].strip().lower() == "pickup", "wrong subject")
+        o.expect(has(body)(mail["body"]), "wrong body")
+
     return Draft(
         f'Send an email from Gmail to {to} with the subject "Pickup" and the body "{body}".',
         [call("gmail_send_email", to=to, subject="Pickup", body=body)],
-        lambda o: o.expect(
-            _expect_email(o.created("gmail/emails")[0], to, body), "wrong recipient, folder or body"
-        ),
+        check,
     )
 
 

@@ -1,9 +1,10 @@
 from collections import Counter
+from dataclasses import replace
 
 import pytest
 
 from toolstorm.tasks import Task, TaskTier, load_tasks
-from toolstorm.tasks.spec import CheckFailed, Outcome, resolve
+from toolstorm.tasks.spec import CheckFailed, Outcome, replay, resolve
 from toolstorm.tasks.verify import verify_task
 from toolstorm.tools import Catalog, build_catalog
 from toolstorm.tools.catalog import all_tools
@@ -71,3 +72,37 @@ def test_resolve_keeps_types_and_marks_missing_steps() -> None:
     results = [{"n": 4}, None]
     assert resolve({"a": "${0.n}", "b": ["#${0.n}"]}, results) == {"a": 4, "b": ["#4"]}
     assert resolve("${1.n}", results) == "<missing>"
+
+
+WRITES = [t for t in [*TASKS, *load_tasks("hard")] if any("content" in c.args for c in t.gold)]
+
+
+@pytest.mark.parametrize("ending", ["", "\n"])
+def test_a_trailing_newline_never_decides_a_task(ending: str) -> None:
+    assert len(WRITES) == 47
+    for task in WRITES:
+        gold = [
+            replace(c, args={**c.args, "content": c.args["content"].rstrip("\n") + ending})
+            if "content" in c.args
+            else c
+            for c in task.gold
+        ]
+        box = Toolbox(task.new_world(), build_catalog(50))
+        replay(list(enumerate(gold)), box)
+        assert task.grade(box.world) is None, task.id
+
+
+def test_required_details_may_be_in_the_email_subject() -> None:
+    task = BY_ID["bill-customer-01"]
+    args = task.gold[2].args
+    mail = replace(task.gold[2], args={**args, "subject": args["body"], "body": "See above."})
+    box = Toolbox(task.new_world(), build_catalog(50))
+    replay(list(enumerate([*task.gold[:2], mail])), box)
+    assert task.grade(box.world) is None
+
+
+def test_a_prescribed_subject_is_checked() -> None:
+    task = BY_ID["send-one-email-01"]
+    box = Toolbox(task.new_world(), build_catalog(50))
+    box.call("gmail_send_email", {**task.gold[0].args, "subject": "Something else"})
+    assert task.grade(box.world) == "wrong subject"

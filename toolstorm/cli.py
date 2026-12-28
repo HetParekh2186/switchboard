@@ -14,35 +14,37 @@ from toolstorm.runner.metrics import summary_table
 from toolstorm.runner.models import PRICES, Cassette, ClaudeClient, ModelClient, ReferenceClient
 from toolstorm.tasks import Task, load_tasks
 from toolstorm.tasks.verify import verify_all
-from toolstorm.tools import TIERS, build_catalog
+from toolstorm.tools import SUITES, TIERS, build_catalog
 from toolstorm.tools.toolbox import Toolbox
 
 
-def _verify(_args: argparse.Namespace) -> int:
-    tasks = load_tasks()
-    problems = verify_all(tasks)
+def _verify(args: argparse.Namespace) -> int:
+    tasks = load_tasks(args.suite)
+    problems = verify_all(tasks, args.suite)
     for p in problems:
         print(f"{p.task_id}: {p.solution}: {p.message}")
     print(f"{len(tasks)} tasks checked, {len(problems)} problems")
     return 1 if problems else 0
 
 
-def _stats(_args: argparse.Namespace) -> int:
-    tasks = load_tasks()
+def _stats(args: argparse.Namespace) -> int:
+    tasks = load_tasks(args.suite)
     print("Tasks:", dict(Counter(t.tier.value for t in tasks)), "total", len(tasks))
     print("\nTools  Schema tokens per step, load-all (rough: characters / 4)")
     for size in TIERS:
-        chars = len(json.dumps(tool_params(list(build_catalog(size).tools))))
+        chars = len(json.dumps(tool_params(list(build_catalog(size, args.suite).tools))))
         print(f"{size:>5}  ~{chars // 4:,}")
     return 0
 
 
 def _run(args: argparse.Namespace) -> int:
-    tasks = pick_tasks(load_tasks(), args.limit)
+    tasks = pick_tasks(load_tasks(args.suite), args.limit)
     slug = f"{args.model}-{args.effort}"
-    out = args.out or Path("results") / f"load-all-{slug}.jsonl"
+    suite = "" if args.suite == "core" else f"{args.suite}-"
+    out = args.out or Path("results") / f"load-all-{suite}{slug}.jsonl"
+    budget = Budget(float("inf") if args.replay else args.budget_usd)
     client_for = _client_factory(args, slug)
-    run_grid(tasks, client_for, args.tools, args.seeds, out, Budget(args.budget_usd))
+    run_grid(tasks, client_for, args.tools, args.seeds, out, budget, suite=args.suite)
     print(f"\n{summary_table(load_results(out))}\n\nResults: {out}")
     return 0
 
@@ -67,10 +69,10 @@ def _report(args: argparse.Namespace) -> int:
 def _serve(args: argparse.Namespace) -> int:
     from toolstorm.tools.server import serve_stdio
 
-    task = next((t for t in load_tasks() if t.id == args.task), None)
+    task = next((t for s in SUITES for t in load_tasks(s) if t.id == args.task), None)
     if task is None:
         raise SystemExit(f"unknown task: {args.task}")
-    asyncio.run(serve_stdio(Toolbox(task.new_world(), build_catalog(args.tools))))
+    asyncio.run(serve_stdio(Toolbox(task.new_world(), build_catalog(args.tools, args.suite))))
     return 0
 
 
@@ -105,6 +107,9 @@ def main(argv: list[str] | None = None) -> int:
     serve.add_argument("--tools", type=int, default=50, metavar="N")
     serve.add_argument("--task", default="find-labeled-issues-01", help="task whose world to load")
     serve.set_defaults(run=_serve)
+
+    for command in (verify, stats, run, serve):
+        command.add_argument("--suite", default="core", choices=SUITES)
 
     args = parser.parse_args(argv)
     code: int = args.run(args)

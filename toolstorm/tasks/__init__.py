@@ -4,23 +4,26 @@ from __future__ import annotations
 
 import random
 
+import toolstorm.tasks.hard  # noqa: F401  (registers the hard templates)
 from toolstorm.tasks.fixtures import make_world
 from toolstorm.tasks.spec import GoldCall, Task, TaskTier
-from toolstorm.tasks.templates import TEMPLATES, TemplateInfo
+from toolstorm.tasks.templates import HARD_TEMPLATES, TEMPLATES, TemplateInfo
 
 __all__ = ["GoldCall", "Task", "TaskTier", "load_tasks"]
 
 
 def _instances(info: TemplateInfo) -> list[Task]:
     tasks: list[Task] = []
-    prompts: set[str] = set()
+    seen: set[str] = set()
     for attempt in range(info.count * 50):
         rng = random.Random(f"toolstorm-v1:{info.name}:{attempt}")
         world = make_world(rng)
         draft = info.build(rng, world)
-        if draft.prompt in prompts:
+        # Some hard prompts are fixed: there, only the data and so the solution differ.
+        key = draft.prompt + (repr(draft.gold) if info.tier is TaskTier.HARD else "")
+        if key in seen:
             continue
-        prompts.add(draft.prompt)
+        seen.add(key)
         tasks.append(
             Task(
                 id=f"{info.name}-{len(tasks) + 1:02}",
@@ -34,9 +37,10 @@ def _instances(info: TemplateInfo) -> list[Task]:
         )
         if len(tasks) == info.count:
             return tasks
-    raise ValueError(f"template {info.name} cannot produce {info.count} distinct prompts")
+    raise ValueError(f"template {info.name} cannot produce {info.count} distinct tasks")
 
 
-def load_tasks() -> list[Task]:
-    """All tasks, identical on every machine."""
-    return [task for info in TEMPLATES for task in _instances(info)]
+def load_tasks(suite: str = "core") -> list[Task]:
+    """All tasks of a suite, identical on every machine."""
+    templates = {"core": TEMPLATES, "hard": HARD_TEMPLATES}[suite]
+    return [task for info in templates for task in _instances(info)]

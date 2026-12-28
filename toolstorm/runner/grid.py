@@ -50,6 +50,7 @@ def run_grid(
     out: Path,
     budget: Budget,
     log: Callable[[str], None] = print,
+    suite: str = "core",
 ) -> list[Result]:
     """Append one line per finished run to ``out``, skipping runs already there.
 
@@ -60,7 +61,7 @@ def run_grid(
     out.parent.mkdir(parents=True, exist_ok=True)
     for count in tool_counts:
         for seed in range(seeds):
-            catalog = build_catalog(count).shuffled(seed)
+            catalog = build_catalog(count, suite).shuffled(seed)
             selector = LoadAll(catalog)
             for task in tasks:
                 client = client_for(task)

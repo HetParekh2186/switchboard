@@ -6,8 +6,9 @@ from toolstorm.tools.toolkits import (
     email,
     files,
     messaging,
+    near,
     payments,
     repos,
 )
 
-__all__ = ["calendar", "database", "email", "files", "messaging", "payments", "repos"]
+__all__ = ["calendar", "database", "email", "files", "messaging", "near", "payments", "repos"]
