@@ -7,14 +7,14 @@ The benchmark comes first, so every part of the runtime is measured from the day
 
 | Phase | What | Status |
 |---|---|---|
-| 1 | ToolStorm core: tools, 200 tasks, verified checkers, load-all baseline | Built; first baseline run, hard suite not run yet |
+| 1 | ToolStorm core: tools, 200 tasks, verified checkers, load-all baseline | Built; first readings on both suites |
 | 2 | Tool router: cards, hybrid retrieval, reranker, co-usage graph | Next |
 | 3 | Exactly-once executor and fault injector | |
 | 4 | Multi-agent task board: leases, fencing tokens, verifier | |
 | 5 | Context manager, 500+ tasks, three model families | |
 | 6 | Dataset, leaderboard, technical report | |
 
-There are no publishable results yet: the first baseline is one seed on 32 tasks. Details and open work: [docs/roadmap.md](docs/roadmap.md).
+There are no publishable results yet: the first readings are one seed on 32 core and 12 hard tasks. Details and open work: [docs/roadmap.md](docs/roadmap.md).
 
 ## Quickstart
 

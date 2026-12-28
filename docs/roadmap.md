@@ -18,7 +18,17 @@ Gate: every checker verified.
       | 50 | 32/32 | 8,360 | $0.78 |
       | 1,000 | 32/32 | 164,000 | $4.76 |
 - [x] Hard suite: 60 tasks and a 1,315-tool catalog of subtle look-alikes, verified
-- [ ] Load-all on the hard suite
+- [x] First load-all reading on the hard suite: medium effort, one seed, 12 tasks (one per
+      template)
+      | Model | Tools | Task success | Look-alike calls | Cost |
+      |---|---|---|---|---|
+      | Opus 5.6 | 50 | 12/12 | 0 | $0.74 |
+      | Opus 5.6 | 1,000 | 12/12 | 0 | $3.32 |
+      | Haiku 5.5 | 50 | 10/12 | 0 | $0.02 |
+      | Haiku 5.5 | 1,000 | 9/12 | 67, in 11 of 12 runs | $0.81 |
+
+      All three Haiku failures at 1,000 tools came from tools that use the sandbox by default.
+      Its two failures at 50 tools were a wrong assignee and a wrong repo.
 - [ ] Full load-all baseline: all tasks, 3 seeds
 - [ ] Hand audit of a sample of prompts. Verification proves that a checker agrees with its gold
       sequence. It can't show that the prompt asks for the same thing.
@@ -65,8 +75,11 @@ Gate: an outsider reruns it.
 
 - **The core suite is too easy to test accuracy.** Its look-alikes announce themselves, and Opus
   5.6 made no mistakes on it at 50 or 1,000 tools. Use it for cost, and as a regression test.
-- **The hard suite is untested on any model.** Its rules were fixed before the first run. If they
-  change after a run, say so next to the numbers.
+- **The hard suite has had one small reading.** Its rules were fixed before that run and haven't
+  changed since. If they do, say so next to the numbers. Twelve tasks can't show whether 10/12
+  and 9/12 differ.
+- **Sandbox reads are harmless.** The sandbox starts with the same data as the live account, so a
+  run that only reads from it can still pass. Real sandboxes hold other data.
 - **Look-alikes on other providers are easy to rule out**, because every prompt names the
   provider. In the hard suite 263 of 1,315 tools are on the real providers.
 - **Tasks come from 32 core and 12 hard templates.** Instances of one template are alike, so they carry less
