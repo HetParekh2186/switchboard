@@ -39,11 +39,14 @@ def tool_info(spec: ToolSpec) -> ToolInfo:
     return ToolInfo(spec.name, spec.description, spec.input_schema, spec.provider, read_only)
 
 
+EXTRA_DEV = ("hard-dev", "hard-dev-2")
+
+
 @cache
 def split_of(template: str) -> str:
     """Every other template of each suite, in order of definition, is for testing. The extra
     hard templates are all for development."""
-    if any(t.template == template for t in load_tasks("hard-dev")):
+    if any(t.template == template for s in EXTRA_DEV for t in load_tasks(s)):
         return "dev"
     for suite in ("core", "hard"):
         names = list(dict.fromkeys(t.template for t in load_tasks(suite)))

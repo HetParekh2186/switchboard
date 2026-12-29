@@ -29,6 +29,7 @@ toolstorm stats                  # task and tool counts
 toolstorm verify                 # check all 200 core checkers
 toolstorm verify --suite hard    # check the 60 hard ones
 toolstorm verify --suite hard-dev  # check 60 more, used only to choose router settings
+toolstorm verify --suite hard-dev-2  # and another 60 for the same purpose
 toolstorm run --model reference  # play the gold solutions through the runner
 pytest
 ```

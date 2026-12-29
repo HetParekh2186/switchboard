@@ -178,7 +178,7 @@ def test_splits_share_no_template() -> None:
 
 
 def test_extra_hard_templates_are_for_dev_and_unknown_to_the_graph() -> None:
-    extra = load_tasks("hard-dev")
+    extra = [t for s in ("hard-dev", "hard-dev-2") for t in load_tasks(s)]
     others = {t.template for s in ("core", "hard") for t in load_tasks(s)}
     assert {split_of(t.template) for t in extra} == {"dev"}
     assert not {t.template for t in extra} & others
