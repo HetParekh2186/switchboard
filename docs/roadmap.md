@@ -40,8 +40,8 @@ Gate: every checker verified.
 
 Gate: Recall@10 of at least 95% at 1,000 tools.
 
-**Met on the core suite (96.3%), not on the hard suite (94.2%).** Latency is over its 100 ms target:
-125 to 162 ms at p95.
+**Met on the core suite (96.3%), not on the hard suite (93.3%).** Latency is within its 100 ms
+target: 65 to 84 ms at p95 on a laptop CPU.
 
 - [x] Hybrid retrieval, tool families, lookups, co-usage graph
 - [x] Embedding-only baseline
@@ -173,7 +173,50 @@ Gate: Recall@10 of at least 95% at 1,000 tools.
       nothing was tuned: the settings were chosen at 1,000 tools only. Dev scores are still higher
       than test ones, most of all on first uses. p95 at 1,000 tools rose from 138 to 162 ms (core)
       and from 115 to 125 ms (hard).
-- [ ] Reranker under 100 ms at p95
+- [x] Routing under 100 ms at p95
+
+      **The times above this point are too low.** Scores were kept from one task to the next, and
+      tasks of one template share sentences. `toolstorm recall` now empties the caches before each
+      task, as a new request would find them. p95 at 1,000 tools on a laptop CPU, measured that way:
+
+      | Dev set | Before | After | All steps | First uses |
+      |---|---|---|---|---|
+      | core | 209 ms | **55 ms** | 99.5% | 98.4% |
+      | hard | 257 ms | **78 ms** | 97.4% | 92.7% |
+      | hard-dev | 394 ms | **80 ms** | 97.5% | 94.1% |
+
+      Recall at 1,000 tools is the same before and after. At 50 to 500 tools it is the same too, with
+      two exceptions: hard at 200 tools fell from 98.6% to 97.6% (one template), hard-dev at 50 rose
+      from 97.2% to 97.5%. Times vary by 10 to 25% between runs.
+
+      - Each model reads its texts one by one on one thread each, 16 at once, instead of splitting
+        a batch between threads. This halved the time. It also stops the rounding of the small model
+        from making a pair's score depend on its batch, which is what moved hard at 200 tools.
+      - A second small model picks what the reranker reads: 4 or 5 tools per sentence instead of 16.
+        It turns a sentence into one vector and compares it with vectors of the tools made in
+        advance. Trained like the reranker, on the cards only; average precision on the seven
+        left-out providers rose from 0.64 to 0.91. Reading fewer pairs without it cost up to 3
+        points on first uses, and using it in place of the reranker cost 6 on the hard set.
+      - The request is no longer searched as one long text, only by sentence and clause.
+
+      Fourth reading on the test templates, measured once with the settings already committed
+      (`699ba5e`). "Before" is the third reading:
+
+      | Suite | Tools | All steps, before | now | First uses, before | now | Whole tasks, now | p95, now |
+      |---|---|---|---|---|---|---|---|
+      | core | 50 | 98.8% | 98.8% | 96.2% | 96.2% | 91.0% | 55 ms |
+      | core | 200 | 97.9% | 97.9% | 93.3% | 93.3% | 84.0% | 58 ms |
+      | core | 500 | 97.5% | 97.5% | 92.0% | 92.0% | 81.0% | 66 ms |
+      | core | 1,000 | 96.3% | **96.3%** | 88.2% | 88.2% | 72.0% | **65 ms** |
+      | hard | 50 | 96.5% | 96.2% | 88.0% | 86.7% | 50.0% | 68 ms |
+      | hard | 200 | 93.9% | 94.8% | 78.7% | 82.0% | 60.0% | 72 ms |
+      | hard | 500 | 92.3% | 93.3% | 73.3% | 76.7% | 50.0% | 84 ms |
+      | hard | 1,000 | 94.2% | **93.3%** | 80.0% | 76.7% | 50.0% | **84 ms** |
+
+      The speed target is met at every size. Core recall is the same. Hard moved both ways: up 1
+      point at 200 and 500 tools, down 0.9 at 1,000, which the dev templates didn't show. With six
+      templates, changes of this size can come from one of them. The hard gate is now 1.7 points
+      away.
 - [x] `find_tools` fallback, and the router in the benchmark's runner (`toolstorm run --setup
       switchboard`, or `embedding-only`). The first request lists the router's ten tools and
       `find_tools`; tools picked later are appended in a system message and stay until the end of
@@ -261,10 +304,12 @@ Gate: an outsider reruns it.
   but the reported hard score still rests on 6.
 - **The extra hard templates have had no hand check and no run with a model.** Their checkers are
   verified like all others. The same author wrote them and the router, before measuring.
-- **The test templates have been used three times** for recall, once per router version, and once
+- **The test templates have been used four times** for recall, once per router version, and once
   for runs with a model. Each further use makes them a little less of a surprise.
-- **The trained reranker is not in git** (23 MB). `toolstorm train-reranker` makes a new one, which
+- **The trained reranker is not in git** (two models, 23 MB each). `toolstorm train-reranker` makes a new one, which
   may differ slightly from the one measured here.
+- **The runs with Haiku used the router before its speed-up.** It now shows a slightly different
+  set of tools at some steps, so the Switchboard recordings only replay with the older code.
 - **Router recall assumes a perfect run so far.** It follows the reference solution, and a real
   agent may take another valid route or ask for a tool again.
 - **The router's rules were written on the dev templates of this benchmark**, whose tools share a

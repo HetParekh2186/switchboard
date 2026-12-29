@@ -59,8 +59,13 @@ class RouterConfig:
     """Weight of the reranker's score, if there is a reranker."""
     rerank_top: int = 20
     """How many of the best new tools the reranker may move up."""
-    rerank_per_sentence: int = 16
-    """How many of them it reads next to each sentence."""
+    rerank_likely: int = 3
+    """How many of them it reads next to each sentence: those its quick look finds closest."""
+    rerank_similar: int = 2
+    """How many it reads besides those: the best of the rest by meaning and keyword."""
+    rerank_pairs: int = 20
+    """With more pairs than this, it reads only one tool per sentence besides the likely ones.
+    Long requests decide how long the slowest steps take."""
     rerank_spread: float = 2.0
     """Lower means that the best tool of every sentence comes before the second best of any."""
     sticky: int = 6
@@ -74,10 +79,10 @@ _CLAUSE = re.compile(r",\s+|\s+(?:and|then)\s+")
 
 
 def parts(text: str) -> list[str]:
-    """The whole text, its sentences and their clauses. Very short ones say too little."""
+    """Its sentences and their clauses. Very short clauses say too little."""
     whole = [s for s in _SENTENCE.split(text) if s.strip()]
     clauses = [c for s in whole for c in _CLAUSE.split(s)]
-    found = [text, *whole, *(c for c in clauses if len(c.split()) >= 3)]
+    found = [*(whole or [text]), *(c for c in clauses if len(c.split()) >= 3)]
     return list(dict.fromkeys(p.strip() for p in found))
 
 
@@ -105,6 +110,13 @@ def _confidence(similarity: Scores) -> float:
     return float(np.clip((similarity.max() - 0.5) / 0.25, 0, 1))
 
 
+def _agreement(meaning: Scores, keyword: Scores) -> Scores:
+    """Highest for tools that are near the top both by meaning and by keyword."""
+    every = np.ones(len(meaning), dtype=bool)
+    result: Scores = reciprocal_ranks(meaning, every) + reciprocal_ranks(keyword, every)
+    return result
+
+
 class Router:
     def __init__(
         self,
@@ -116,6 +128,8 @@ class Router:
         reranker: Reranker | None = None,
     ) -> None:
         self.reranker = reranker
+        if reranker is not None:
+            reranker.prepare(tools)
         self.tools, self.config = tools, config or RouterConfig()
         self.graph = graph or CoUsageGraph()
         self._index = {t.name: i for i, t in enumerate(tools)}
@@ -133,12 +147,15 @@ class Router:
             place, plainest = families(tools, embedder)
         self._place, self._plainest = np.array(place), np.array(plainest)
         self._read_only = np.array([t.read_only for t in tools])
-        self._server_of = np.array([t.server for t in tools])
-        self._server_words = {t.server: words(t.server.replace("_", " ")) for t in tools}
+        server_of = np.array([t.server for t in tools])
+        self._tools_on = {str(s): server_of == s for s in dict.fromkeys(server_of)}
+        self._server_words = {s: " ".join(words(s.replace("_", " "))) for s in self._tools_on}
 
     def rank(self, task: str, history: list[Step] | None = None, k: int = 10) -> list[ToolInfo]:
         """The ``k`` tools to show for the next step, best first."""
         history = history or []
+        if self.config.search and self.reranker is not None:
+            self.reranker.expect(self._sentences(task, history))
         if not self.config.search:
             score, kept = self._dense.scores([task])[0], []
         else:
@@ -176,18 +193,23 @@ class Router:
         instructions found so far, lowered by its place among the tools for that sentence. A
         sentence that names servers is read only with their tools."""
         assert self.reranker is not None
-        texts = [task]
-        for step in history[-6:] if self.config.results else []:
-            texts += instructions(step.result) if step.ok else []
-        found = list(dict.fromkeys(s for text in texts for s in sentences(text)))
+        found = self._sentences(task, history)
         best = np.zeros(len(top), dtype=np.float32)
         if not found:
             return best
-        closest = np.argsort(-self._similarity(found)[:, top], axis=1, kind="stable")
+        likely = self.reranker.closeness(found, [self.tools[i] for i in top])
+        similar = self._similarity(found)[:, top]
+        config, similar_ones = self.config, self.config.rerank_similar
+        if len(found) * (config.rerank_likely + similar_ones) > config.rerank_pairs:
+            similar_ones = min(similar_ones, 1)
         pairs, columns, ends = [], [], [0]
-        for sentence, order in zip(found, closest, strict=True):
-            fits = self._on(self._named_servers(sentence))[top]
-            for i in order[fits[order]][: self.config.rerank_per_sentence]:
+        for sentence, close, meaning in zip(found, likely, similar, strict=True):
+            fits = np.flatnonzero(self._on(self._named_servers(sentence))[top])
+            keyword = self._bm25.scores(sentence)[top]
+            likely_ones = np.argsort(-close[fits], kind="stable")[: config.rerank_likely]
+            both = _agreement(meaning[fits], keyword[fits])
+            rest = [i for i in np.argsort(-both, kind="stable") if i not in likely_ones]
+            for i in fits[np.array([*likely_ones, *rest[:similar_ones]], dtype=int)]:
                 pairs.append((sentence, self.tools[top[i]]))
                 columns.append(i)
             ends.append(len(pairs))
@@ -199,6 +221,13 @@ class Router:
                 scores[start:end] *= spread / (spread + ahead)
             np.maximum.at(best, columns, scores)
         return best
+
+    def _sentences(self, task: str, history: list[Step]) -> list[str]:
+        """Those of the request and of the instructions in recent results."""
+        texts = [task]
+        for step in history[-6:] if self.config.results else []:
+            texts += instructions(step.result) if step.ok else []
+        return list(dict.fromkeys(s for text in texts for s in sentences(text)))
 
     def _score(self, task: str, history: list[Step]) -> Scores:
         config = self.config
@@ -214,8 +243,8 @@ class Router:
         if not history:
             score = score + config.read_first * self._read_only
         used = {self.tools[self._index[s.tool]].server for s in history if s.tool in self._index}
-        unused = [s for s in named if s not in used]
-        score = score + config.unused_server * np.isin(self._server_of, unused)
+        if unused := [s for s in named if s not in used]:
+            score = score + config.unused_server * self._on(unused)
         if history:
             if history[-1].ok and history[-1].tool in self._index:
                 score[self._follow_ups[self._index[history[-1].tool]]] += config.follow_up
@@ -229,13 +258,14 @@ class Router:
     def _named_servers(self, text: str) -> list[str]:
         """Servers whose full name appears in the text."""
         padded = f" {' '.join(words(text))} "
-        return [s for s, name in self._server_words.items() if f" {' '.join(name)} " in padded]
+        return [s for s, name in self._server_words.items() if f" {name} " in padded]
 
     def _on(self, servers: list[str]) -> Scores:
         """Tools on these servers, or every tool if there are none."""
         if not servers:
             return np.ones(len(self.tools), dtype=bool)
-        return np.isin(self._server_of, servers)
+        found: Scores = np.logical_or.reduce([self._tools_on[s] for s in servers])
+        return found
 
     def _search(self, queries: list[str], fallback: list[str]) -> Scores:
         """How well each tool fits the part of the text it fits best: 1 if it is first for

@@ -69,6 +69,8 @@ def test_request_is_split_into_sentences_and_clauses() -> None:
     found = parts("Close the old issue, and post the link in chat. Then stop.")
     assert "Close the old issue" in found and "post the link in chat." in " ".join(found)
     assert "Then stop." in found and "stop" not in found
+    assert "Close the old issue, and post the link in chat. Then stop." not in found
+    assert parts("Stop") == ["Stop"]
 
 
 def test_instructions_are_prose_only() -> None:
@@ -192,7 +194,9 @@ def test_showing_every_tool_gives_full_recall() -> None:
     catalog = build_catalog(50)
     router = Router([tool_info(s) for s in catalog.tools], WordEmbedder())
     router.rank = lambda task, history=None, k=10: router.tools  # type: ignore[method-assign]
-    result = measure(load_tasks()[:5], catalog, router)
+    started: list[int] = []
+    result = measure(load_tasks()[:5], catalog, router, lambda: started.append(1))
+    assert len(started) == 5
     assert (result.steps, result.first_uses, result.tasks, result.lookalikes) == (1, 1, 1, 0)
 
 

@@ -1,4 +1,4 @@
-"""Trains the reranker on the example requests of tool cards.
+"""Trains the reranker's two models on the example requests of tool cards.
 
 Real requests ask for several things at once, so examples are joined into longer ones. Each
 such request has several right tools. The wrong ones come from the same servers, mostly those
@@ -23,6 +23,8 @@ from switchboard.router.tools import ToolInfo
 
 BASE = "cross-encoder/ms-marco-MiniLM-L6-v2"
 BASE_REVISION = "233902d25c440f23af6f7d6e94d2946bac0bee0a"
+SELECTOR_BASE = "sentence-transformers/all-MiniLM-L6-v2"
+SELECTOR_REVISION = "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
 
 
 @dataclass(frozen=True)
@@ -71,6 +73,15 @@ class ExampleMaker:
         return Example(request + ".", tuple(right), (*hard, *easy))
 
 
+def _servers(maker: ExampleMaker, held_out: set[str], held: bool) -> list[str]:
+    return [s for s in maker.by_server if (s in held_out) == held]
+
+
+def _average_precision(right_in_order: Any) -> float:
+    hits = np.cumsum(right_in_order) / np.arange(1, len(right_in_order) + 1)
+    return float((hits * right_in_order).sum() / right_in_order.sum())
+
+
 def train(
     makers: list[ExampleMaker],
     folder: Path,
@@ -110,20 +121,16 @@ def train(
             out = model(**encoded).logits.squeeze(-1)
         return out.float(), torch.tensor(labels, device=device)
 
-    def servers(maker: ExampleMaker, held: bool) -> list[str]:
-        return [s for s in maker.by_server if (s in held_out) == held]
-
     def precision(held: bool) -> float:
         test_rng, scores = random.Random(seed + 1), []
         model.eval()
         with torch.no_grad():
             for i in range(300):
                 maker = makers[i % len(makers)]
-                ex = maker.example(test_rng, servers(maker, held), shown=20)
+                ex = maker.example(test_rng, _servers(maker, held_out, held), shown=20)
                 out, labels = logits([(maker, ex)])
                 ranked = labels[out.argsort(descending=True)].cpu().numpy()
-                hits = np.cumsum(ranked) / np.arange(1, len(ranked) + 1)
-                scores.append(float((hits * ranked).sum() / ranked.sum()))
+                scores.append(_average_precision(ranked))
         model.train()
         return float(np.mean(scores))
 
@@ -137,7 +144,7 @@ def train(
     loss_of = torch.nn.BCEWithLogitsLoss()
     for step in range(steps):
         maker = makers[step % len(makers)]
-        known = servers(maker, False)
+        known = _servers(maker, held_out, False)
         out, labels = logits([(maker, maker.example(rng, known)) for _ in range(batch)])
         loss = loss_of(out, labels)
         optimizer.zero_grad()
@@ -150,28 +157,126 @@ def train(
         if step % 100 == 0:
             print(f"step {step}/{steps}  loss {loss.item():.3f}", flush=True)
     report |= {"seen, after": precision(False), "held out, after": precision(True)}
-    _export(model.to("cpu").eval(), tokenizer, folder)
+    model.config.return_dict = False
+    _export(model.to("cpu").eval(), tokenizer, folder, "model", ["a tool", "b"])
     return report
 
 
-def _export(model: Any, tokenizer: Any, folder: Path) -> None:
+def train_selector(
+    makers: list[ExampleMaker],
+    folder: Path,
+    held_out: set[str],
+    examples: int = 24_000,
+    batch: int = 20,
+    rate: float = 5e-5,
+    seed: int = 0,
+) -> dict[str, float]:
+    """Train the quick model that picks what the reranker reads. A request's vector should be
+    closer to those of the tools it needs than to those of the others."""
+    import torch
+    from torch.nn import functional
+    from transformers import AutoModel, AutoTokenizer
+
+    torch.manual_seed(seed)
+    rng = random.Random(seed)
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    tokenizer = AutoTokenizer.from_pretrained(SELECTOR_BASE, revision=SELECTOR_REVISION)
+
+    class Encoder(torch.nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.inner = AutoModel.from_pretrained(SELECTOR_BASE, revision=SELECTOR_REVISION)
+
+        def forward(self, input_ids: Any, attention_mask: Any, token_type_ids: Any) -> Any:
+            hidden = self.inner(input_ids, attention_mask, token_type_ids)[0].float()
+            mask = attention_mask[..., None].float()
+            return functional.normalize((hidden * mask).sum(1) / mask.sum(1), dim=-1)
+
+    model = Encoder().to(device)
+
+    def encode(texts: list[str]) -> Any:
+        encoded = tokenizer(
+            texts, padding=True, truncation=True, max_length=MAX_LENGTH, return_tensors="pt"
+        ).to(device)
+        with torch.autocast(device, dtype=torch.float16, enabled=device == "cuda"):
+            return model(**encoded)
+
+    def closeness(found: list[tuple[ExampleMaker, Example]]) -> list[tuple[Any, Any]]:
+        requests = encode([ex.request for _, ex in found])
+        texts = [tool_text(m.tools[i]) for m, ex in found for i in (*ex.right, *ex.wrong)]
+        sizes = [len(ex.right) + len(ex.wrong) for _, ex in found]
+        result = []
+        for (_, ex), request, tools in zip(
+            found, requests, encode(texts).split(sizes), strict=True
+        ):
+            right = torch.zeros(len(tools), device=device)
+            right[: len(ex.right)] = 1
+            result.append((tools @ request, right))
+        return result
+
+    def precision(held: bool) -> float:
+        test_rng, scores = random.Random(seed + 1), []
+        model.eval()
+        with torch.no_grad():
+            for i in range(300):
+                maker = makers[i % len(makers)]
+                known = _servers(maker, held_out, held)
+                [(close, right)] = closeness([(maker, maker.example(test_rng, known, shown=20))])
+                order = close.argsort(descending=True)
+                scores.append(_average_precision(right[order].cpu().numpy()))
+        model.train()
+        return float(np.mean(scores))
+
+    report = {"seen, before": precision(False), "held out, before": precision(True)}
+    steps = examples // batch
+    optimizer = torch.optim.AdamW(model.parameters(), lr=rate, weight_decay=0.01)
+    schedule = torch.optim.lr_scheduler.OneCycleLR(
+        optimizer, max_lr=rate, total_steps=steps, pct_start=0.1
+    )
+    scaler = torch.amp.GradScaler(device, enabled=device == "cuda")
+    for step in range(steps):
+        maker = makers[step % len(makers)]
+        known = _servers(maker, held_out, False)
+        found = closeness([(maker, maker.example(rng, known, shown=20)) for _ in range(batch)])
+        losses = [
+            -(functional.log_softmax(20 * close, dim=0) * right).sum() / right.sum()
+            for close, right in found
+        ]
+        loss: Any = torch.stack(losses).mean()
+        optimizer.zero_grad()
+        scaler.scale(loss).backward()
+        scaler.unscale_(optimizer)
+        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+        scaler.step(optimizer)
+        scaler.update()
+        schedule.step()
+        if step % 100 == 0:
+            print(f"step {step}/{steps}  loss {loss.item():.3f}", flush=True)
+    report |= {"seen, after": precision(False), "held out, after": precision(True)}
+    _export(model.to("cpu").eval(), tokenizer, folder, "selector")
+    return report
+
+
+def _export(
+    model: Any, tokenizer: Any, folder: Path, name: str, second: list[str] | None = None
+) -> None:
+    """Both models use the same vocabulary, so they share one tokenizer file."""
     import torch
     from onnxruntime.quantization import QuantType, quantize_dynamic
 
     folder.mkdir(parents=True, exist_ok=True)
     tokenizer.backend_tokenizer.save(str(folder / "tokenizer.json"))
     names = ["input_ids", "attention_mask", "token_type_ids"]
-    sample = tokenizer(["a request", "b"], ["a tool", "b"], padding=True, return_tensors="pt")
-    model.config.return_dict = False
-    full = folder / "model-full.onnx"
+    sample = tokenizer(["a request", "b"], second, padding=True, return_tensors="pt")
+    full = folder / f"{name}-full.onnx"
     torch.onnx.export(
         model,
         tuple(sample[n] for n in names),
         str(full),
         input_names=names,
-        output_names=["logits"],
-        dynamic_axes={n: {0: "pairs", 1: "tokens"} for n in names},
+        output_names=["result"],
+        dynamic_axes={n: {0: "texts", 1: "tokens"} for n in names},
         dynamo=False,
     )
-    quantize_dynamic(str(full), str(folder / "model.onnx"), weight_type=QuantType.QUInt8)
+    quantize_dynamic(str(full), str(folder / f"{name}.onnx"), weight_type=QuantType.QUInt8)
     full.unlink()

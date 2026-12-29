@@ -72,7 +72,7 @@ def _selector_factory(args: argparse.Namespace) -> Callable[[Catalog], ToolSelec
     from toolstorm.runner.routed import Routed
 
     full = args.setup == "switchboard"
-    if full and not (args.reranker / "model.onnx").exists():
+    if full and not OnnxReranker.found_in(args.reranker):
         raise SystemExit(f"no reranker in {args.reranker}: make one with train-reranker")
     setup = setups()["router" if full else "embedding-only"]
     embedder = FastEmbedder()
@@ -108,7 +108,7 @@ def _recall(args: argparse.Namespace) -> int:
     from switchboard.router.rerank import OnnxReranker
     from toolstorm.recall import recall_table
 
-    found = (args.reranker / "model.onnx").exists()
+    found = OnnxReranker.found_in(args.reranker)
     if not found:
         print(f"no reranker in {args.reranker}: measuring without it (see train-reranker)")
     new_reranker = partial(OnnxReranker, args.reranker) if found else None
@@ -119,15 +119,17 @@ def _recall(args: argparse.Namespace) -> int:
 
 def _train_reranker(args: argparse.Namespace) -> int:
     from switchboard.router import FastEmbedder
-    from switchboard.router.train import ExampleMaker, train
+    from switchboard.router.train import ExampleMaker, train, train_selector
     from toolstorm.cards import load_cards
     from toolstorm.recall import HELD_OUT_SERVERS, tool_info
 
     embedder, cards = FastEmbedder(), load_cards()
     catalogs = [[tool_info(s) for s in build_catalog(1000, suite).tools] for suite in SUITES]
     makers = [ExampleMaker(tools, cards, embedder) for tools in catalogs]
-    for name, value in train(makers, args.out, HELD_OUT_SERVERS, args.examples).items():
-        print(f"average precision, {name}: {value:.3f}")
+    for model, work in (("selector", train_selector), ("reader", train)):
+        if args.only in (None, model):
+            for name, value in work(makers, args.out, HELD_OUT_SERVERS).items():
+                print(f"{model}, average precision, {name}: {value:.3f}")
     return 0
 
 
@@ -197,7 +199,7 @@ def main(argv: list[str] | None = None) -> int:
     recall.set_defaults(run=_recall)
 
     train = commands.add_parser("train-reranker", help="train on the cards, best with a GPU")
-    train.add_argument("--examples", type=int, default=30_000)
+    train.add_argument("--only", choices=["selector", "reader"], help="default: both")
     train.add_argument("--out", type=Path, default=RERANKER)
     train.set_defaults(run=_train_reranker)
 
