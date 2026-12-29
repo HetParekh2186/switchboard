@@ -63,7 +63,7 @@ pip install -e ".[dev,router]"
 toolstorm recall --suite hard --tools 50 1000
 ```
 
-To add the reranker, train it first. It takes about 20 minutes on a laptop GPU. Without it, `recall`
+To add the reranker, train it first. It takes about 25 minutes on a laptop GPU. Without it, `recall`
 measures the router alone and says so.
 
 ```sh
