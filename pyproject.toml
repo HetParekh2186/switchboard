@@ -54,3 +54,8 @@ files = ["switchboard", "toolstorm"]
 # Optional: only installed with the router and train extras.
 module = ["fastembed.*", "onnxruntime.*", "tokenizers.*", "torch.*", "transformers.*"]
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# Without the train extra, torch's classes have no known type.
+module = "switchboard.router.train"
+disallow_subclassing_any = false
