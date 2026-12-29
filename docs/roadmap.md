@@ -239,6 +239,29 @@ target: 65 to 84 ms at p95 on a laptop CPU.
       act, such as posting a message, where the first extra set mostly missed tools that read. Of the
       11 newly covered tools only one is ever missed (merging a pull request).
 - [ ] Close the gap on `hard-dev-2` without losing recall on the other dev sets
+
+      First try, not adopted. Every other template of `hard-dev-2` was for choosing settings, the
+      other six for checking, measured once after the settings were committed (`411ffd7`). All steps
+      / first uses, before and after:
+
+      | Tools | Six for choosing | after | Six for checking | after |
+      |---|---|---|---|---|
+      | 50 | 87.3% / 74.1% | 89.1% / 77.8% | 96.6% / 93.2% | 96.6% / 93.2% |
+      | 200 | 87.0% / 73.3% | 90.9% / 81.5% | 92.1% / 84.5% | 89.7% / 79.7% |
+      | 500 | 85.5% / 70.4% | 89.1% / 77.8% | 91.7% / 83.8% | 90.3% / 81.1% |
+      | 1,000 | 81.9% / 63.0% | **89.1% / 77.8%** | 91.4% / 83.1% | **90.3% / 81.1%** |
+
+      The gain didn't carry over, so the router is unchanged. The losses are a few steps out of 290,
+      but no size gained. At 1,000 tools core and hard stayed the same and hard-dev gained 0.3
+      points. p95 rose by about 8% on hard and `hard-dev-2`.
+
+      - What `411ffd7` does: it never splits inside quotes, gives a sentence that names no server
+        those its line names, and lets the reranker read sentences of over 20 words in pieces.
+      - Rejected on the dev sets before that: pushing apart similar tools, a cost for each further
+        tool of a server, and a minimum number of places per server. Each cost recall on core, hard
+        or hard-dev. Keeping fewer used tools or giving the reranker 25 to 40 tools gained nothing.
+      - The six for checking have now been used once. The misses of all 12 had been looked at before
+        the split, so they were never fully unseen.
 - [x] `find_tools` fallback, and the router in the benchmark's runner (`toolstorm run --setup
       switchboard`, or `embedding-only`). The first request lists the router's ten tools and
       `find_tools`; tools picked later are appended in a system message and stay until the end of

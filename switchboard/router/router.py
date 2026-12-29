@@ -5,7 +5,6 @@ from __future__ import annotations
 import itertools
 import json
 import re
-from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -67,9 +66,6 @@ class RouterConfig:
     rerank_pairs: int = 20
     """With more pairs than this, it reads only one tool per sentence besides the likely ones.
     Long requests decide how long the slowest steps take."""
-    long_sentence: int = 20
-    """It reads sentences with more words than this in pieces, since they ask for several
-    things at once."""
     rerank_spread: float = 2.0
     """Lower means that the best tool of every sentence comes before the second best of any."""
     sticky: int = 6
@@ -82,44 +78,16 @@ _SENTENCE = re.compile(r"(?<=[.;:!?])\s+|\n+")
 _CLAUSE = re.compile(r",\s+|\s+(?:and|then)\s+")
 
 
-_QUOTE = re.compile(r'"[^"\n]*"')
-
-
-def _split(pattern: re.Pattern[str], text: str) -> list[str]:
-    """Never inside quotes: the colon of an issue called "Outage: api" ends no sentence."""
-    quotes = [q.span() for q in _QUOTE.finditer(text)]
-    found, start = [], 0
-    for cut in pattern.finditer(text):
-        if not any(opened < cut.start() and cut.end() < closed for opened, closed in quotes):
-            found.append(text[start : cut.start()])
-            start = cut.end()
-    return [*found, text[start:]]
-
-
 def parts(text: str) -> list[str]:
     """Its sentences and their clauses. Very short clauses say too little."""
-    whole = [s for s in _split(_SENTENCE, text) if s.strip()]
-    clauses = [c for s in whole for c in _split(_CLAUSE, s)]
+    whole = [s for s in _SENTENCE.split(text) if s.strip()]
+    clauses = [c for s in whole for c in _CLAUSE.split(s)]
     found = [*(whole or [text]), *(c for c in clauses if len(c.split()) >= 3)]
     return list(dict.fromkeys(p.strip() for p in found))
 
 
-def sentences(text: str, long: int, min_words: int = 3) -> list[str]:
-    """Its sentences, those with more than ``long`` words in pieces."""
-    found = []
-    for sentence in _split(_SENTENCE, text):
-        found += _pieces(sentence) if len(sentence.split()) > long else [sentence]
-    return [s.strip() for s in found if len(s.split()) >= min_words]
-
-
-def _pieces(sentence: str, min_words: int = 8) -> list[str]:
-    """Its clauses, short ones joined with what follows."""
-    found = [""]
-    for clause in _split(_CLAUSE, sentence):
-        if len(found[-1].split()) >= min_words:
-            found.append("")
-        found[-1] += f", {clause}" if found[-1] else clause
-    return found
+def sentences(text: str, min_words: int = 3) -> list[str]:
+    return [s.strip() for s in _SENTENCE.split(text) if len(s.split()) >= min_words]
 
 
 def instructions(result: str, min_words: int = 8) -> list[str]:
@@ -187,7 +155,7 @@ class Router:
         """The ``k`` tools to show for the next step, best first."""
         history = history or []
         if self.config.search and self.reranker is not None:
-            self.reranker.expect(list(self._sentences(task, history)))
+            self.reranker.expect(self._sentences(task, history))
         if not self.config.search:
             score, kept = self._dense.scores([task])[0], []
         else:
@@ -206,7 +174,7 @@ class Router:
             score = match = self._dense.scores([query])[0]
         else:
             named = self._named_servers(query) or self._named_servers(task)
-            match = self._search(query, named)
+            match = self._search(parts(query), named)
             score = match - 10.0 * (self._place > 0)
         return [self.tools[i] for i in self._order(score, query, [], []) if match[i] > 0]
 
@@ -222,11 +190,10 @@ class Router:
 
     def _rerank(self, task: str, history: list[Step], top: list[int]) -> Scores:
         """Highest score of each tool over the sentences of the request and of the
-        instructions found so far, lowered by its place among the tools for that sentence. If
-        a sentence or its line names servers, it is read only with their tools."""
+        instructions found so far, lowered by its place among the tools for that sentence. A
+        sentence that names servers is read only with their tools."""
         assert self.reranker is not None
-        servers = self._sentences(task, history)
-        found = list(servers)
+        found = self._sentences(task, history)
         best = np.zeros(len(top), dtype=np.float32)
         if not found:
             return best
@@ -237,7 +204,7 @@ class Router:
             similar_ones = min(similar_ones, 1)
         pairs, columns, ends = [], [], [0]
         for sentence, close, meaning in zip(found, likely, similar, strict=True):
-            fits = np.flatnonzero(self._on(servers[sentence])[top])
+            fits = np.flatnonzero(self._on(self._named_servers(sentence))[top])
             keyword = self._bm25.scores(sentence)[top]
             likely_ones = np.argsort(-close[fits], kind="stable")[: config.rerank_likely]
             both = _agreement(meaning[fits], keyword[fits])
@@ -255,40 +222,21 @@ class Router:
             np.maximum.at(best, columns, scores)
         return best
 
-    def _sentences(self, task: str, history: list[Step]) -> dict[str, list[str]]:
-        """Those of the request and of the instructions in recent results, with their
-        servers."""
+    def _sentences(self, task: str, history: list[Step]) -> list[str]:
+        """Those of the request and of the instructions in recent results."""
         texts = [task]
         for step in history[-6:] if self.config.results else []:
             texts += instructions(step.result) if step.ok else []
-        found: dict[str, list[str]] = {}
-        for text in texts:
-            for sentence, servers in self._with_servers(
-                text, lambda line: sentences(line, self.config.long_sentence)
-            ):
-                found.setdefault(sentence, servers)
-        return found
-
-    def _with_servers(
-        self, text: str, split: Callable[[str], list[str]]
-    ) -> list[tuple[str, list[str]]]:
-        """Each piece of the text with the servers it names, or else those its line names. In
-        a list of steps, "Keep it open" is about the server of that step."""
-        found = []
-        for line in text.split("\n"):
-            around = self._named_servers(line)
-            pieces = split(line) if line.strip() else []
-            found += [(piece, self._named_servers(piece) or around) for piece in pieces]
-        return found
+        return list(dict.fromkeys(s for text in texts for s in sentences(text)))
 
     def _score(self, task: str, history: list[Step]) -> Scores:
         config = self.config
         named = self._named_servers(task)
-        match, servers = self._search(task, named), list(named)
+        match, servers = self._search(parts(task), named), list(named)
         for step in history[-6:] if config.results else []:
             for text in instructions(step.result) if step.ok else []:
                 mentioned = self._named_servers(text)
-                match = np.maximum(match, self._search(text, mentioned or named))
+                match = np.maximum(match, self._search(parts(text), mentioned or named))
                 servers += mentioned
 
         score = np.maximum(match, config.lookups * self._lookup_scores(match))
@@ -319,18 +267,13 @@ class Router:
         found: Scores = np.logical_or.reduce([self._tools_on[s] for s in servers])
         return found
 
-    def _search(self, text: str, fallback: list[str]) -> Scores:
+    def _search(self, queries: list[str], fallback: list[str]) -> Scores:
         """How well each tool fits the part of the text it fits best: 1 if it is first for
-        a clear part, both by meaning and by keyword, falling towards 0. Parts with no server
-        in their line are searched on the ``fallback`` ones."""
-        pieces = self._with_servers(text, parts)
+        a clear part, both by meaning and by keyword, falling towards 0."""
         meaning = np.zeros(len(self.tools), dtype=np.float32)
         keyword = np.zeros(len(self.tools), dtype=np.float32)
-        if not pieces:
-            return meaning
-        similar = self._similarity([query for query, _ in pieces])
-        for (query, servers), similarity in zip(pieces, similar, strict=True):
-            allowed = self._on(servers or fallback)
+        for query, similarity in zip(queries, self._similarity(queries), strict=True):
+            allowed = self._on(self._named_servers(query) or fallback)
             similarity = np.where(allowed, similarity, 0)
             sure = _confidence(similarity)
             found = np.where(allowed, self._bm25.scores(query), 0)
