@@ -192,10 +192,26 @@ Gate: Recall@10 of at least 95% at 1,000 tools.
       This shows that the parts work together, not how a model does. The reference agent knows
       which tool it needs and searches in the words of that tool's description. Tokens are
       characters / 4 and leave out a model's own text and thinking. Embedding-only, which has no
-      `find_tools`, finishes 0 of 30 hard tasks. The request format is taken from the API docs and
-      hasn't been sent to the real API yet.
+      `find_tools`, finishes 0 of 30 hard tasks.
 - [ ] Hold out whole toolkits
-- [ ] Task success with the router against load-all
+- [x] First runs with a model: Haiku 5.5, medium effort, one seed, the 30 hard test tasks (code at
+      `6be27a5`, $1.93 for all four rows)
+
+      | Setup | Tools | Task success | Wrong-tool calls per run | Tokens per step | Cost per run |
+      |---|---|---|---|---|---|
+      | load-all | 50 | 26 of 30 (87%) | 0 | 9,560 | $0.0021 |
+      | load-all | 1,000 | 19 of 30 (63%) | 6.4 | 169,000 | $0.0596 |
+      | embedding-only | 1,000 | 0 of 30 | 0.3 | 2,470 | $0.0006 |
+      | Switchboard | 1,000 | **27 of 30 (90%)** | 0.2 | 4,350 | $0.0020 |
+
+      Tokens per step are 97% below load-all (target: 90%). Runs saw 14.3 tools on average and
+      searched 0.37 times. Success is level with the 50-tool score, but 30 tasks can't prove the
+      target of within 5 points: the 95% interval of the difference is -7 to +13 points. Against
+      load-all at 1,000 tools the lead is 27 points, with an interval of +7 to +47 if tasks are
+      resampled and -3 to +60 if the six templates are. Five of the eight tasks it is ahead by
+      come from one template, so more should be run before this is published. Haiku's price is five times higher
+      above 100,000 prompt tokens, which widens the cost gap.
+- [ ] The same with more templates, three seeds and Opus 5.6
 
 ## Phase 3: executor and faults
 
@@ -245,8 +261,8 @@ Gate: an outsider reruns it.
   but the reported hard score still rests on 6.
 - **The extra hard templates have had no hand check and no run with a model.** Their checkers are
   verified like all others. The same author wrote them and the router, before measuring.
-- **The test templates have been used three times**, once per router version. Each further use makes them
-  a little less of a surprise.
+- **The test templates have been used three times** for recall, once per router version, and once
+  for runs with a model. Each further use makes them a little less of a surprise.
 - **The trained reranker is not in git** (23 MB). `toolstorm train-reranker` makes a new one, which
   may differ slightly from the one measured here.
 - **Router recall assumes a perfect run so far.** It follows the reference solution, and a real

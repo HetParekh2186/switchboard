@@ -14,7 +14,7 @@ The benchmark comes first, so every part of the runtime is measured from the day
 | 5 | Context manager, 500+ tasks, three model families | |
 | 6 | Dataset, leaderboard, technical report | |
 
-There are no publishable results yet: the first readings are one seed on 32 core and 12 hard tasks. Details and open work: [docs/roadmap.md](docs/roadmap.md).
+There are no publishable results yet: every reading so far is one seed on 12 to 32 tasks. Details and open work: [docs/roadmap.md](docs/roadmap.md).
 
 ## Quickstart
 
