@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from copy import copy
 from typing import Any, Protocol
 
@@ -12,6 +14,10 @@ import numpy.typing as npt
 from switchboard.router.tools import words
 
 Scores = npt.NDArray[Any]
+
+WORKERS = min(16, os.cpu_count() or 1)
+"""How many texts a small model reads at once, each on one thread. Splitting one short text
+between threads takes two to three times as long."""
 
 
 class BM25:
@@ -46,23 +52,30 @@ class FastEmbedder:
     def __init__(self, model: str = "BAAI/bge-small-en-v1.5") -> None:
         from fastembed import TextEmbedding
 
-        self._model = TextEmbedding(model)
+        self._model = TextEmbedding(model, threads=1)
+        self._workers = ThreadPoolExecutor(WORKERS)
         self._known: dict[str, Scores] = {}
+        self._kept: dict[str, Scores] = {}
 
     def embed(self, texts: list[str]) -> Scores:
         new = [t for t in dict.fromkeys(texts) if t not in self._known]
-        # A batch is padded to its longest text, so a few texts of mixed length go one by one.
-        size = 1 if len(new) < 64 else 64
-        new.sort(key=len)
-        for text, vector in zip(new, self._model.embed(new, batch_size=size), strict=True):
-            self._known[text] = np.asarray(vector, dtype=np.float32)
+        new.sort(key=len, reverse=True)  # so that no long text starts last
+        for text, vector in zip(new, self._workers.map(self._one, new), strict=True):
+            self._known[text] = vector
         return np.stack([self._known[t] for t in texts]).astype(np.float32)
+
+    def _one(self, text: str) -> Scores:
+        return np.asarray(next(iter(self._model.embed([text]))), dtype=np.float32)
 
     def copy(self) -> FastEmbedder:
         """The same model with its own cache, which starts with everything known so far."""
         twin = copy(self)
-        twin._known = dict(self._known)
+        twin._kept, twin._known = dict(self._known), dict(self._known)
         return twin
+
+    def forget(self) -> None:
+        """Forget every text since this copy was made."""
+        self._known = dict(self._kept)
 
 
 class Dense:

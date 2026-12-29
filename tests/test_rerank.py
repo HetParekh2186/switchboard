@@ -1,18 +1,35 @@
 import random
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
+import pytest
 from test_router import TOOLS, WordEmbedder, names
 
 from switchboard.router import Router, RouterConfig, Step, ToolInfo
 from switchboard.router.cards import ToolCard, card_key
-from switchboard.router.rerank import tool_text
+from switchboard.router.rerank import OnnxModel, OnnxReranker, tool_text
 from switchboard.router.router import sentences
 from switchboard.router.search import Scores
+from switchboard.router.tools import words
 from switchboard.router.train import ExampleMaker
 
 
-class Likes:
+class Quick:
+    """Finds the tools closest whose names share the most words with the sentence."""
+
+    def prepare(self, tools: Sequence[ToolInfo]) -> None:
+        self.prepared = len(tools)
+
+    def expect(self, found: Sequence[str]) -> None:
+        self.expected = list(found)
+
+    def closeness(self, found: Sequence[str], tools: Sequence[ToolInfo]) -> Scores:
+        shared = [[len(set(words(s)) & set(words(t.name))) for t in tools] for s in found]
+        return np.array(shared, dtype=np.float32)
+
+
+class Likes(Quick):
     """Scores one tool 1 and all others 0, and remembers what it was asked."""
 
     def __init__(self, tool: str) -> None:
@@ -28,7 +45,7 @@ TASK = "Refund the payment. Post a message in the channel."
 
 
 def test_reranker_moves_its_choice_up() -> None:
-    config = RouterConfig(rerank=5)
+    config = RouterConfig(rerank=5, rerank_similar=len(TOOLS), rerank_pairs=99)
     router = Router(TOOLS, WordEmbedder(), config, reranker=Likes("files_read_file"))
     assert names(router, TASK)[0] == "files_read_file"
     assert len(names(router, TASK)) == len(TOOLS)
@@ -36,11 +53,43 @@ def test_reranker_moves_its_choice_up() -> None:
 
 def test_reranker_reads_single_sentences_with_their_closest_tools() -> None:
     judge = Likes("none")
-    config = RouterConfig(rerank_per_sentence=2)
+    config = RouterConfig(rerank_likely=1, rerank_similar=1)
     names(Router(TOOLS, WordEmbedder(), config, reranker=judge), TASK)
     assert len(judge.asked) == 4
     assert {s for s, _ in judge.asked} == set(sentences(TASK))
     assert ("Refund the payment.", "pay_refund_payment") in judge.asked
+
+
+def test_a_tool_missed_by_the_quick_look_is_still_read_if_the_words_fit() -> None:
+    class Wrong(Likes):
+        def closeness(self, found: Sequence[str], tools: Sequence[ToolInfo]) -> Scores:
+            return -super().closeness(found, tools)
+
+    judge = Wrong("none")
+    config = RouterConfig(rerank_likely=1, rerank_similar=1)
+    names(Router(TOOLS, WordEmbedder(), config, reranker=judge), TASK)
+    assert ("Refund the payment.", "pay_refund_payment") in judge.asked
+    assert len(set(judge.asked)) == len(judge.asked) == 4
+
+
+def test_long_requests_get_fewer_pairs_per_sentence() -> None:
+    for limit, pairs in ((8, 8), (7, 6)):
+        judge = Likes("none")
+        config = RouterConfig(rerank_likely=2, rerank_similar=2, rerank_pairs=limit)
+        names(Router(TOOLS, WordEmbedder(), config, reranker=judge), TASK)
+        assert len(judge.asked) == pairs
+
+
+def test_tools_are_prepared_before_the_first_request() -> None:
+    judge = Likes("none")
+    Router(TOOLS, WordEmbedder(), reranker=judge)
+    assert judge.prepared == len(TOOLS)
+
+
+def test_sentences_are_announced_before_the_search() -> None:
+    judge = Likes("none")
+    names(Router(TOOLS, WordEmbedder(), reranker=judge), TASK)
+    assert judge.expected == sentences(TASK)
 
 
 def test_reranker_only_sees_the_top_and_keeps_the_rest_in_order() -> None:
@@ -51,7 +100,7 @@ def test_reranker_only_sees_the_top_and_keeps_the_rest_in_order() -> None:
     assert {n for _, n in judge.asked} == set(plain[:3])
 
 
-class Fixed:
+class Fixed(Quick):
     """Gives every pair the score written down for it."""
 
     def __init__(self, table: dict[tuple[str, str], float]) -> None:
@@ -82,6 +131,36 @@ def test_reranker_reads_instructions_from_results() -> None:
     router = Router(TOOLS, WordEmbedder(), reranker=judge)
     names(router, "Follow the steps in the file", [Step("files_read_file", page)])
     assert page in {s for s, _ in judge.asked}
+
+
+def test_every_text_is_read_once_until_forgotten() -> None:
+    asked: list[tuple[str, ...]] = []
+
+    class Model(OnnxModel):
+        def __init__(self) -> None:
+            self._workers = ThreadPoolExecutor(2)
+
+        def _one(self, text: tuple[str, ...]) -> Scores:
+            asked.append(text)
+            return np.array([len(text[0]), 1], dtype=np.float32)[: 3 - len(text)]
+
+    reranker = OnnxReranker.__new__(OnnxReranker)
+    reranker._reader = reranker._selector = Model()
+    reranker._tools, reranker._sentences, reranker._pairs = {}, {}, {}
+    reranker.prepare(TOOLS)
+    assert len(asked) == len({tool_text(t) for t in TOOLS})
+    for new in (3, 0):  # two sentences and one pair, then nothing
+        asked.clear()
+        assert reranker.closeness(["abc", "de"], TOOLS).shape == (2, len(TOOLS))
+        assert (
+            reranker.scores([("abc", TOOLS[0])] * 2).tolist()
+            == [pytest.approx(0.9526, abs=1e-4)] * 2
+        )
+        assert len(asked) == new
+    reranker.forget()
+    reranker.expect(["abc"])
+    reranker.closeness(["abc"], TOOLS)
+    assert asked == [("abc",)]
 
 
 def test_tool_text_is_made_of_published_facts() -> None:

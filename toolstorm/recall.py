@@ -24,7 +24,7 @@ from switchboard.router import (
     ToolInfo,
 )
 from switchboard.router.cards import ToolCard
-from switchboard.router.rerank import Reranker
+from switchboard.router.rerank import OnnxReranker, Reranker
 from toolstorm.tasks import CATALOG_OF, Task, load_tasks
 from toolstorm.tasks.spec import resolve
 from toolstorm.tools.catalog import Catalog, build_catalog
@@ -97,11 +97,20 @@ class Recall:
     p95_ms: float
 
 
-def measure(tasks: Iterable[Task], catalog: Catalog, router: Router) -> Recall:
+def measure(
+    tasks: Iterable[Task],
+    catalog: Catalog,
+    router: Router,
+    new_task: Callable[[], None] = lambda: None,
+) -> Recall:
+    """``new_task`` is called before each task, to empty caches. Tasks from one template share
+    sentences, so without it the later ones would look faster than a real request is."""
     hits: list[tuple[str, bool, bool]] = []
     lookalikes: list[int] = []
     times: list[float] = []
     for moment in (m for task in tasks for m in moments(task)):
+        if not moment.history:
+            new_task()
         start = time.perf_counter()
         shown = router.rank(moment.task.prompt, list(moment.history))
         times.append((time.perf_counter() - start) * 1000)
@@ -178,8 +187,8 @@ def recall_table(
     names: list[str] | None = None,
     new_reranker: Callable[[], Reranker] | None = None,
 ) -> str:
-    """Markdown table: one row per setup and tool count. Every row starts with a new embedding
-    cache for requests and a new reranker, so no setup profits from another's work."""
+    """Markdown table: one row per setup and tool count. Every task starts with empty caches, so
+    no task or setup profits from another's work."""
     tasks = [t for t in load_tasks(suite) if split_of(t.template) == split]
     columns = [
         "setup",
@@ -202,7 +211,13 @@ def recall_table(
             reranker = new_reranker() if new_reranker and setup.rerank else None
             own = embedder.copy() if isinstance(embedder, FastEmbedder) else embedder
             router = Router(tools, own, setup.config, setup.graph, setup.cards, reranker)
-            r = measure(tasks, catalog, router)
+
+            def new_task(own: Embedder = own, reranker: Reranker | None = reranker) -> None:
+                for model in (own, reranker):
+                    if isinstance(model, FastEmbedder | OnnxReranker):
+                        model.forget()
+
+            r = measure(tasks, catalog, router, new_task)
             lines.append(
                 f"| {name} | {size} | {r.steps:.1%} | {r.first_uses:.1%} | {r.tasks:.1%} "
                 f"| {r.lookalikes:.2f} | {r.p50_ms:.1f} | {r.p95_ms:.1f} |"
