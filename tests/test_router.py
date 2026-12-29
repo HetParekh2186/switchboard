@@ -9,7 +9,7 @@ from switchboard.router import CoUsageGraph, Router, RouterConfig, Step, ToolInf
 from switchboard.router.cards import ToolCard, card_key
 from switchboard.router.families import families
 from switchboard.router.lookups import follow_ups, lookups
-from switchboard.router.router import instructions, parts
+from switchboard.router.router import instructions, parts, sentences
 from switchboard.router.search import BM25, Scores, reciprocal_ranks
 from switchboard.router.tools import words
 from toolstorm.recall import measure, moments, recall_table, split_of, tool_info
@@ -71,6 +71,39 @@ def test_request_is_split_into_sentences_and_clauses() -> None:
     assert "Then stop." in found and "stop" not in found
     assert "Close the old issue, and post the link in chat. Then stop." not in found
     assert parts("Stop") == ["Stop"]
+
+
+def test_quoted_text_is_never_split() -> None:
+    task = 'Open an issue "Outage: the api, and more" in chat. Then post the link.'
+    assert parts(task)[0] == 'Open an issue "Outage: the api, and more" in chat.'
+    assert sentences(task, 20) == [
+        'Open an issue "Outage: the api, and more" in chat.',
+        "Then post the link.",
+    ]
+    assert parts('A 5" pipe. Then stop.')[1] == "Then stop."  # a lone quote opens nothing
+
+
+def test_long_sentences_are_read_in_pieces() -> None:
+    task = "Read every message in the channel, refund the payments it lists, and post the total"
+    assert sentences(task, 20) == [task]
+    pieces = sentences(task, 10)
+    assert pieces == [
+        "Read every message in the channel, refund the payments it lists",
+        "and post the total",
+    ]
+
+
+def test_a_sentence_belongs_to_the_servers_its_line_names() -> None:
+    router = Router(TOOLS, WordEmbedder())
+    lines = router._with_servers("- Look in chat. Post a message.\n- Refund it.\n\nUse pay.", parts)
+    servers = dict(lines)
+    assert servers["Post a message."] == ["chat"]
+    assert servers["- Refund it."] == []
+    assert servers["Use pay."] == ["pay"]
+
+
+def test_an_empty_request_still_gets_tools() -> None:
+    assert len(names(Router(TOOLS, WordEmbedder()), "", k=3)) == 3
 
 
 def test_instructions_are_prose_only() -> None:
