@@ -217,6 +217,28 @@ target: 65 to 84 ms at p95 on a laptop CPU.
       point at 200 and 500 tools, down 0.9 at 1,000, which the dev templates didn't show. With six
       templates, changes of this size can come from one of them. The hard gate is now 1.7 points
       away.
+- [x] 12 more hard templates for dev (60 tasks, `--suite hard-dev-2`), since recall on the tuned
+      dev sets (97%) no longer predicted the held-out hard score (93%). They cover the 11 real tools
+      that no hard dev task needed before, often ask for an effect instead of naming the tool, and
+      are a set of their own.
+
+      First reading, with the router unchanged and the templates committed first (`165ac49`):
+
+      | Tools | All steps | First uses | Whole tasks |
+      |---|---|---|---|
+      | 50 | 92.0% | 84.1% | 58.3% |
+      | 200 | 89.6% | 79.2% | 45.0% |
+      | 500 | 88.7% | 77.4% | 40.0% |
+      | 1,000 | **86.7%** | 73.5% | 38.3% |
+
+      At 1,000 tools the router without the reranker gets 86.2% / 72.4%, and embedding-only
+      28.8% / 23.0%. p95 is 91 ms.
+
+      All 75 misses at 1,000 tools are first uses, from 8 of the 12 templates. In 55 of them the
+      missed tool ranked between 11 and 17, in the other 20 between 22 and 33. 45 are tools that
+      act, such as posting a message, where the first extra set mostly missed tools that read. Of the
+      11 newly covered tools only one is ever missed (merging a pull request).
+- [ ] Close the gap on `hard-dev-2` without losing recall on the other dev sets
 - [x] `find_tools` fallback, and the router in the benchmark's runner (`toolstorm run --setup
       switchboard`, or `embedding-only`). The first request lists the router's ten tools and
       `find_tools`; tools picked later are appended in a system message and stay until the end of
@@ -300,7 +322,7 @@ Gate: an outsider reruns it.
   information than unrelated tasks would. Confidence intervals resample tasks, not templates, and
   are too narrow for that reason.
 - **Router scores depend on few templates.** Each half has 16 core and 6 hard ones, so a single
-  template moves the hard score by several points. The 12 extra hard ones help to choose settings,
+  template moves the hard score by several points. The 24 extra hard ones help to choose settings,
   but the reported hard score still rests on 6.
 - **The extra hard templates have had no hand check and no run with a model.** Their checkers are
   verified like all others. The same author wrote them and the router, before measuring.
