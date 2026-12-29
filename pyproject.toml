@@ -13,9 +13,12 @@ dependencies = [
     "anthropic>=2.25,<3",
     "jsonschema>=4.26,<5",
     "mcp>=2.4,<3",
+    "numpy>=2",
 ]
 
 [project.optional-dependencies]
+router = ["fastembed>=0.7"]
+train = ["fastembed>=0.7", "onnx", "onnxscript", "torch>=2.14", "transformers>=5"]
 dev = [
     "hypothesis>=6.179",
     "mypy>=2.5",
@@ -46,3 +49,8 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 [tool.mypy]
 strict = true
 files = ["switchboard", "toolstorm"]
+
+[[tool.mypy.overrides]]
+# Optional: only installed with the router and train extras.
+module = ["fastembed.*", "onnxruntime.*", "tokenizers.*", "torch.*", "transformers.*"]
+ignore_missing_imports = true

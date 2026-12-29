@@ -40,9 +40,178 @@ Gate: every checker verified.
 
 Gate: Recall@10 of at least 95% at 1,000 tools.
 
-- [ ] Tool cards, hybrid retrieval, reranker, co-usage graph
-- [ ] Embedding-only baseline
-- [ ] Hold out whole toolkits, and train the co-usage graph on a separate task split
+**Met on the core suite (96.3%), not on the hard suite (94.2%).** Latency is over its 100 ms target:
+125 to 162 ms at p95.
+
+- [x] Hybrid retrieval, tool families, lookups, co-usage graph
+- [x] Embedding-only baseline
+- [x] Separate task split: half of the templates (dev) to choose the settings and build the
+      co-usage graph, the other half (test) to report
+- [x] First reading on the test templates, measured once with the settings already committed
+      (`93b2f3b`). No model calls: the router is given the reference solution's history at each
+      step and has to show the next tool among 10.
+
+      | Suite | Tools | Embedding-only | Router | Router, first uses | Router, whole tasks |
+      |---|---|---|---|---|---|
+      | core | 50 | 94.9% | 98.8% | 96.2% | 91.0% |
+      | core | 200 | 72.8% | 97.7% | 92.9% | 83.0% |
+      | core | 500 | 58.3% | 96.0% | 87.4% | 70.0% |
+      | core | 1,000 | 27.3% | **94.5%** | 82.8% | 59.0% |
+      | hard | 50 | 95.6% | 94.2% | 80.0% | 50.0% |
+      | hard | 200 | 31.1% | 91.0% | 68.7% | 50.0% |
+      | hard | 500 | 26.5% | 89.4% | 63.3% | 50.0% |
+      | hard | 1,000 | 21.1% | **89.4%** | 63.3% | 50.0% |
+
+      The first two columns are Recall@10 over all steps. "First uses" counts only steps that need
+      a tool the run hasn't used yet. That is the harder and more telling number, because the
+      router keeps showing recent tools. "Whole tasks" are those where no step missed its tool.
+
+      Routing a step at 1,000 tools takes 36 ms (core) and 49 ms (hard) at p95 on a laptop CPU,
+      within the 100 ms target.
+- [x] What each stage adds, at 1,000 tools on the test templates (first uses, core / hard; the
+      full router has 82.8% / 63.3%)
+
+      | Removed | Core | Hard |
+      |---|---|---|
+      | Families | 69.3% | 43.3% |
+      | Lookups | 89.5% | 62.7% |
+      | Co-usage graph | 80.3% | 63.3% |
+      | Searching results | 82.8% | 63.3% |
+      | Keeping recent tools | 82.8% | 73.3% |
+
+      Lookups helped on the dev templates and hurt on the core test ones. Keeping recent tools
+      costs first uses on the hard suite, but without it recall over all steps falls to 68.2%
+      (core) and 82.3% (hard). Searching results made no difference here. These settings
+      stay as they are until new dev evidence supports a change: choosing them by this table would
+      turn the test templates into dev ones.
+- [x] Tool cards written by a model: Haiku 5.5 at low effort, 1,832 tools, $0.34. The model saw
+      only published tool definitions. **They don't improve the router, so they are off by default.**
+      Recall at 1,000 tools on the dev templates:
+
+      | Suite | Setup | All steps | First uses |
+      |---|---|---|---|
+      | core | router | 98.0% | 94.0% |
+      | core | router + cards | 97.4% | 92.0% |
+      | hard | router | 96.2% | 89.3% |
+      | hard | router + cards | 95.2% | 86.7% |
+
+      This matches each request against the cards' example requests as well as the tool's own text.
+      Adding the examples to keyword search and other weights did no better. The comparison favours
+      the router without cards, because its rules were tuned on these templates that way. The cards
+      do carry information: with the rules off, on two tasks per dev template, they raise first
+      uses from 76% to 82% on core and from 48% to 60% on hard. The rules already cover that gain.
+      The test templates were not used, since there was no improvement to confirm.
+- [x] Cross-encoder reranker: MiniLM, 6 layers, trained locally on the cards' example requests,
+      joined into longer ones. It never saw a benchmark task. On seven providers left out of
+      training, its average precision rose from 0.65 to 0.92. It reads each sentence of the
+      request next to the 16 best tools and runs on the CPU.
+
+      Second reading on the test templates, measured once with the settings already committed
+      (`4c724c8`):
+
+      | Suite | Tools | All steps, before | with reranker | First uses, before | with reranker |
+      |---|---|---|---|---|---|
+      | core | 50 | 98.8% | 100.0% | 96.2% | 100.0% |
+      | core | 200 | 97.7% | 98.9% | 92.9% | 96.6% |
+      | core | 500 | 96.0% | 98.1% | 87.4% | 94.1% |
+      | core | 1,000 | 94.5% | **96.0%** | 82.8% | 87.4% |
+      | hard | 50 | 94.2% | 94.6% | 80.0% | 81.3% |
+      | hard | 200 | 91.0% | 91.0% | 68.7% | 68.7% |
+      | hard | 500 | 89.4% | 89.4% | 63.3% | 63.3% |
+      | hard | 1,000 | 89.4% | **89.4%** | 63.3% | 63.3% |
+
+      On the dev templates at 1,000 tools it raised first uses from 94.0% to 96.4% (core) and from
+      89.3% to 91.3% (hard). p95 went from about 30 ms to 138 ms (core) and 115 ms (hard) on a
+      laptop CPU. A 2-layer model was faster but no better than having no reranker.
+- [x] 12 more hard templates for dev (60 tasks, `--suite hard-dev`). The six dev ones in the hard
+      suite were too few to tune on: gains on them didn't carry over to the test ones. The new
+      ones are a set of their own, so the hard suite and its readings stay as they are.
+
+      First reading, with the router unchanged since `4c724c8` and the templates committed first
+      (`b91878d`). The co-usage graph hasn't seen them either:
+
+      | Tools | All steps | First uses | Whole tasks |
+      |---|---|---|---|
+      | 50 | 96.1% | 91.0% | 63.3% |
+      | 200 | 92.8% | 83.4% | 45.0% |
+      | 500 | 91.8% | 81.0% | 25.0% |
+      | 1,000 | **92.5%** | 82.8% | 33.3% |
+
+      At 1,000 tools the router without the reranker gets 91.1% / 79.3%, and embedding-only
+      24.1% / 19.0%. All 50 misses at 1,000 tools are first uses, from 8 of the 12 templates, and
+      45 of them are tools that read or search. In one task per template, the missed tool ranked
+      between 11 and 15 in seven of nine cases, and 21 and 31 in the other two: tools for later
+      steps and close relatives of tools already shown took the ten places.
+- [x] Fill the ten places better. Other versions of a tool the run already uses are left out; after
+      a listing, the tool that reads its entries gets a bonus; the best tool of every sentence comes
+      before the second best of any; and reading tools get a larger bonus on the first step (0.35,
+      was 0.2). The reranker now sees 20 tools instead of 16.
+
+      Recall at 1,000 tools on the dev templates, all steps / first uses:
+
+      | Set | Before | After |
+      |---|---|---|
+      | core | 98.8% / 96.4% | 99.5% / 98.4% |
+      | hard | 96.9% / 91.3% | 97.4% / 92.7% |
+      | hard-dev | 92.5% / 82.8% | 97.5% / 94.1% |
+
+      Third reading on the test templates, measured once with the settings already committed
+      (`654d83b`):
+
+      | Suite | Tools | All steps, before | now | First uses, before | now | Whole tasks, now |
+      |---|---|---|---|---|---|---|
+      | core | 50 | 100.0% | 98.8% | 100.0% | 96.2% | 91.0% |
+      | core | 200 | 98.9% | 97.9% | 96.6% | 93.3% | 84.0% |
+      | core | 500 | 98.1% | 97.5% | 94.1% | 92.0% | 81.0% |
+      | core | 1,000 | 96.0% | **96.3%** | 87.4% | 88.2% | 72.0% |
+      | hard | 50 | 94.6% | 96.5% | 81.3% | 88.0% | 56.7% |
+      | hard | 200 | 91.0% | 93.9% | 68.7% | 78.7% | 60.0% |
+      | hard | 500 | 89.4% | 92.3% | 63.3% | 73.3% | 50.0% |
+      | hard | 1,000 | 89.4% | **94.2%** | 63.3% | 80.0% | 50.0% |
+
+      The hard suite gains at every size. Core loses up to 1.2 points at 50 to 500 tools, where
+      nothing was tuned: the settings were chosen at 1,000 tools only. Dev scores are still higher
+      than test ones, most of all on first uses. p95 at 1,000 tools rose from 138 to 162 ms (core)
+      and from 115 to 125 ms (hard).
+- [ ] Reranker under 100 ms at p95
+- [x] `find_tools` fallback, and the router in the benchmark's runner (`toolstorm run --setup
+      switchboard`, or `embedding-only`). The first request lists the router's ten tools and
+      `find_tools`; tools picked later are appended in a system message and stay until the end of
+      the run. Changing the `tools` list instead would make Claude Opus 5.6 reject its own earlier
+      thinking and restart the prompt cache. So an agent sees more than ten tools in a long run,
+      and the recall numbers above, which count ten per step, are a lower bound for it.
+
+      Free check with the scripted reference agent at 1,000 tools, dev templates only:
+
+      | Set | Tasks done | Tools shown per run | Searches per run | Tokens per step | with load-all |
+      |---|---|---|---|---|---|
+      | core | 100 of 100 | 12.9 | 0.04 | ~2,000 | ~106,000 |
+      | hard | 30 of 30 | 15.6 | 0.20 | ~2,800 | ~108,000 |
+      | hard-dev | 60 of 60 | 14.3 | 0.27 | ~2,500 | ~108,000 |
+
+      This shows that the parts work together, not how a model does. The reference agent knows
+      which tool it needs and searches in the words of that tool's description. Tokens are
+      characters / 4 and leave out a model's own text and thinking. Embedding-only, which has no
+      `find_tools`, finishes 0 of 30 hard tasks.
+- [ ] Hold out whole toolkits
+- [x] First runs with a model: Haiku 5.5, medium effort, one seed, the 30 hard test tasks (code at
+      `6be27a5`, $1.93 for all four rows)
+
+      | Setup | Tools | Task success | Wrong-tool calls per run | Tokens per step | Cost per run |
+      |---|---|---|---|---|---|
+      | load-all | 50 | 26 of 30 (87%) | 0 | 9,560 | $0.0021 |
+      | load-all | 1,000 | 19 of 30 (63%) | 6.4 | 169,000 | $0.0596 |
+      | embedding-only | 1,000 | 0 of 30 | 0.3 | 2,470 | $0.0006 |
+      | Switchboard | 1,000 | **27 of 30 (90%)** | 0.2 | 4,350 | $0.0020 |
+
+      Tokens per step are 97% below load-all (target: 90%). Runs saw 14.3 tools on average and
+      searched 0.37 times. Success is level with the 50-tool score, but 30 tasks can't prove the
+      target of within 5 points: the 95% interval of the difference is -7 to +13 points. Against
+      load-all at 1,000 tools the lead is 27 points, with an interval of +7 to +47 if tasks are
+      resampled and -3 to +60 if the six templates are. Five of the eight tasks it is ahead by
+      come from one template, so more should be run before this is published. Haiku's price is five times higher
+      above 100,000 prompt tokens, which widens the cost gap.
+- [ ] The same with more templates, three seeds and Opus 5.6
 
 ## Phase 3: executor and faults
 
@@ -87,5 +256,18 @@ Gate: an outsider reruns it.
 - **Tasks come from 32 core and 12 hard templates.** Instances of one template are alike, so they carry less
   information than unrelated tasks would. Confidence intervals resample tasks, not templates, and
   are too narrow for that reason.
+- **Router scores depend on few templates.** Each half has 16 core and 6 hard ones, so a single
+  template moves the hard score by several points. The 12 extra hard ones help to choose settings,
+  but the reported hard score still rests on 6.
+- **The extra hard templates have had no hand check and no run with a model.** Their checkers are
+  verified like all others. The same author wrote them and the router, before measuring.
+- **The test templates have been used three times** for recall, once per router version, and once
+  for runs with a model. Each further use makes them a little less of a surprise.
+- **The trained reranker is not in git** (23 MB). `toolstorm train-reranker` makes a new one, which
+  may differ slightly from the one measured here.
+- **Router recall assumes a perfect run so far.** It follows the reference solution, and a real
+  agent may take another valid route or ask for a tool again.
+- **The router's rules were written on the dev templates of this benchmark**, whose tools share a
+  naming style. Real MCP servers will be messier.
 - **Selection and argument accuracy ignore reads.** A wrong lookup shows up in task success and in
   the count of look-alike calls, not in these two.

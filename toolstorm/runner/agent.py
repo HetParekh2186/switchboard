@@ -1,4 +1,9 @@
-"""The agent loop. A ``ToolSelector`` decides which tools the model sees at each step."""
+"""The agent loop. A ``ToolSelector`` decides which tools the model sees.
+
+The first request lists some tools, and later ones may add to them in a system message. The
+``tools`` list and everything already sent never change: current Claude models reject a
+conversation that was edited, and an edit would also restart the prompt cache.
+"""
 
 from __future__ import annotations
 
@@ -27,21 +32,49 @@ SYSTEM = (
 )
 
 
+class ToolView(Protocol):
+    """The tools of one run."""
+
+    extra: list[dict[str, Any]]
+    """Definitions of tools that the view answers itself, such as find_tools."""
+
+    def step(self, calls: list[CallRecord]) -> list[ToolSpec]:
+        """Tools to add before the next step."""
+        ...
+
+    def answer(self, name: str, args: dict[str, Any]) -> tuple[dict[str, Any], list[ToolSpec]]:
+        """The result of a call to an extra tool, and tools to add."""
+        ...
+
+
 class ToolSelector(Protocol):
     name: str
 
-    def select(self, task: str, calls: list[CallRecord]) -> list[ToolSpec]: ...
+    def start(self, task: str) -> ToolView: ...
 
 
 @dataclass
 class LoadAll:
-    """Baseline: every tool on every step."""
+    """Baseline: every tool from the start."""
 
     catalog: Catalog
     name: str = "load-all"
 
-    def select(self, task: str, calls: list[CallRecord]) -> list[ToolSpec]:
-        return list(self.catalog.tools)
+    def start(self, task: str) -> LoadAllView:
+        return LoadAllView(self.catalog)
+
+
+class LoadAllView:
+    def __init__(self, catalog: Catalog) -> None:
+        self._waiting = list(catalog.tools)
+        self.extra: list[dict[str, Any]] = []
+
+    def step(self, calls: list[CallRecord]) -> list[ToolSpec]:
+        tools, self._waiting = self._waiting, []
+        return tools
+
+    def answer(self, name: str, args: dict[str, Any]) -> tuple[dict[str, Any], list[ToolSpec]]:
+        raise NotImplementedError
 
 
 @dataclass
@@ -50,13 +83,35 @@ class Run:
     """completed, step_limit, or the API stop reason that ended the run early."""
     toolbox: Toolbox
     usages: list[Usage] = field(default_factory=list)
+    searches: int = 0
+    """Calls to find_tools."""
+    shown: set[str] = field(default_factory=set)
+    """Names of the catalog tools the model could call by the end."""
+
+
+def _definition(spec: ToolSpec) -> dict[str, Any]:
+    return {
+        "name": spec.name,
+        "description": spec.description,
+        "input_schema": spec.input_schema,
+    }
+
+
+def _addition(specs: list[ToolSpec]) -> Message:
+    return {
+        "role": "system",
+        "content": [
+            {
+                "type": "tool_addition",
+                "tool": {"type": "tool_definition", "definition": _definition(s)},
+            }
+            for s in specs
+        ],
+    }
 
 
 def tool_params(specs: list[ToolSpec]) -> list[dict[str, Any]]:
-    params = [
-        {"name": s.name, "description": s.description, "input_schema": s.input_schema}
-        for s in specs
-    ]
+    params = [_definition(s) for s in specs]
     params.append(
         {"name": SUBMIT_ANSWER, "description": SUBMIT_DESCRIPTION, "input_schema": SUBMIT_SCHEMA}
     )
@@ -77,25 +132,43 @@ def run_agent(
     toolbox = Toolbox(task.new_world(), catalog)
     run = Run("step_limit", toolbox)
     messages: list[Message] = [{"role": "user", "content": task.prompt}]
+    view = selector.start(task.prompt)
+    first = view.step([])
+    run.shown |= {s.name for s in first}
+    tools = tool_params(first) + view.extra
+    answered_by_view = {t["name"] for t in view.extra}
     for _ in range(max_steps or 2 * len(task.gold) + 10):
-        tools = tool_params(selector.select(task.prompt, toolbox.calls))
         reply = client.complete(Request(SYSTEM, tools, list(messages), seed))
         run.usages.append(reply.usage)
         on_reply(reply)
         if reply.stop_reason != "tool_use":
             run.status = "completed" if reply.stop_reason == "end_turn" else reply.stop_reason
             break
-        results = []
+        results, added = [], []
         for call in reply.tool_calls:
-            record = toolbox.call(call.name, call.args)
+            if call.name in answered_by_view:
+                content, found = view.answer(call.name, call.args)
+                ok = "error" not in content
+                run.searches += 1
+                added += found
+            else:
+                if catalog.get(call.name) and call.name not in run.shown:
+                    record = toolbox.refuse(call.name, call.args, "This tool is not available")
+                else:
+                    record = toolbox.call(call.name, call.args)
+                content, ok = record.content, record.ok
             results.append(
                 {
                     "type": "tool_result",
                     "tool_use_id": call.id,
-                    "content": json.dumps(record.content),
-                    "is_error": not record.ok,
+                    "content": json.dumps(content),
+                    "is_error": not ok,
                 }
             )
         messages.append({"role": "assistant", "content": reply.content})
         messages.append({"role": "user", "content": results})
+        added += view.step(toolbox.calls)
+        if added:
+            messages.append(_addition(added))
+            run.shown |= {s.name for s in added}
     return run

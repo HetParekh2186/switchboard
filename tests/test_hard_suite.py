@@ -13,17 +13,20 @@ from toolstorm.tools.spec import NEAR_OPERATIONS, ToolSpec
 from toolstorm.tools.toolbox import CallRecord, Toolbox
 
 TASKS = load_tasks("hard")
+DEV = load_tasks("hard-dev")
 FULL = Catalog(tuple(all_tools("hard")))
 CORE = {t.id: t for t in load_tasks()}
 
 
-def test_sixty_tasks_identical_on_every_load() -> None:
-    assert len({t.id for t in TASKS}) == len(TASKS) == 60
-    for a, b in zip(TASKS, load_tasks("hard"), strict=True):
+@pytest.mark.parametrize("suite", ["hard", "hard-dev"])
+def test_sixty_tasks_identical_on_every_load(suite: str) -> None:
+    tasks = load_tasks(suite)
+    assert len({t.id for t in tasks}) == len(tasks) == 60
+    for a, b in zip(tasks, load_tasks(suite), strict=True):
         assert (a.id, a.prompt, a.gold, a.initial) == (b.id, b.prompt, b.gold, b.initial)
 
 
-@pytest.mark.parametrize("task", TASKS, ids=lambda t: t.id)
+@pytest.mark.parametrize("task", [*TASKS, *DEV], ids=lambda t: t.id)
 def test_checker_accepts_reference_and_rejects_broken(task: Task) -> None:
     assert verify_task(task, FULL) == []
 
@@ -133,10 +136,11 @@ def test_near_names_never_clash_with_real_ones() -> None:
     assert len({t.name for t in FULL.tools}) == len(FULL.tools)
 
 
-def test_reference_agent_scores_perfectly(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("suite", "tasks"), [("hard", TASKS), ("hard-dev", DEV)])
+def test_reference_agent_scores_perfectly(suite: str, tasks: list[Task], tmp_path: Path) -> None:
     results = run_grid(
-        TASKS, ReferenceClient, [1000], 1, tmp_path / "r.jsonl", Budget(0), lambda _: None,
-        suite="hard",
+        tasks, ReferenceClient, [1000], 1, tmp_path / "r.jsonl", Budget(0), lambda _: None,
+        suite=suite,
     )  # fmt: skip
     assert len(results) == 60
     assert all(r.success and r.selection == 1 and r.arguments == 1 for r in results)

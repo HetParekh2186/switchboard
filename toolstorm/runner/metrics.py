@@ -41,6 +41,10 @@ class Result:
     duplicate_effects: int
     """Repeats of an identical successful call that isn't safe to repeat."""
     cost_usd: float
+    searches: int = 0
+    """Calls to find_tools."""
+    tools_shown: int | None = None
+    """Tools the model could call by the end. Not recorded in older results."""
 
 
 Atom = tuple[str, str, str, str]
@@ -231,6 +235,8 @@ def score(task: Task, run: Run, setup: str, model: str, tool_count: int, seed: i
         ),
         duplicate_effects=duplicates,
         cost_usd=_cost(model, run.usages),
+        searches=run.searches,
+        tools_shown=len(run.shown),
     )
 
 
@@ -247,6 +253,8 @@ METRICS: dict[str, Metric] = {
     "wrong-tool calls": lambda r: float(r.wrong_tool_calls),
     "duplicate effects": lambda r: float(r.duplicate_effects),
     "tokens per step": lambda r: r.tokens_per_step,
+    "tools shown": lambda r: r.tools_shown,
+    "tool searches": lambda r: float(r.searches),
     "cost (USD)": lambda r: r.cost_usd,
 }
 
