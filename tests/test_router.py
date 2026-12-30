@@ -12,7 +12,15 @@ from switchboard.router.lookups import follow_ups, lookups
 from switchboard.router.router import instructions, parts
 from switchboard.router.search import BM25, Scores, reciprocal_ranks
 from switchboard.router.tools import words
-from toolstorm.recall import measure, moments, recall_table, split_of, tool_info
+from toolstorm.recall import (
+    measure,
+    moments,
+    needs,
+    needs_table,
+    recall_table,
+    split_of,
+    tool_info,
+)
 from toolstorm.tasks import load_tasks
 from toolstorm.tools import build_catalog
 
@@ -178,7 +186,7 @@ def test_splits_share_no_template() -> None:
 
 
 def test_extra_hard_templates_are_for_dev_and_unknown_to_the_graph() -> None:
-    extra = load_tasks("hard-dev")
+    extra = [t for s in ("hard-dev", "hard-dev-2") for t in load_tasks(s)]
     others = {t.template for s in ("core", "hard") for t in load_tasks(s)}
     assert {split_of(t.template) for t in extra} == {"dev"}
     assert not {t.template for t in extra} & others
@@ -204,6 +212,40 @@ def test_table_has_a_row_per_setup_and_size() -> None:
     names = ["embedding-only", "router"]
     table = recall_table("hard", [50], "dev", WordEmbedder(), names)
     assert [row.split(" | ")[0] for row in table.splitlines()[2:]] == [f"| {n}" for n in names]
+
+
+def test_missing_tools_are_counted_once_and_searched_for() -> None:
+    task = next(t for t in load_tasks() if len({c.tool for c in t.gold}) > 2)
+    catalog = build_catalog(1000)
+    router = Router([tool_info(s) for s in catalog.tools], WordEmbedder())
+    firsts = [m.tool for m in moments(task) if m.first_use]
+
+    router.rank = lambda task, history=None, k=10: []  # type: ignore[method-assign]
+    none, shown = needs(task, catalog, router)
+    assert [n.tool for n in none] == firsts and shown == len(firsts)
+    assert not any(n.on_hand or n.tempting for n in none)
+    assert any(n.found[0] for n in none)
+
+    router.rank = lambda task, history=None, k=10: router.tools  # type: ignore[method-assign]
+    every, shown = needs(task, catalog, router)
+    assert all(n.on_hand and all(n.found) for n in every) and shown == 1000
+
+
+def test_a_look_alike_shown_in_place_of_the_right_tool_is_noticed() -> None:
+    task = next(t for t in load_tasks("hard-dev-2") if t.template == "free-up-a-day")
+    catalog = build_catalog(1000, "hard")
+    router = Router([tool_info(s) for s in catalog.tools], WordEmbedder())
+    alike = [t for t in router.tools if t.name == "slack_notify_user"]
+    router.rank = lambda task, history=None, k=10: alike  # type: ignore[method-assign]
+    tempted = {n.tool for n in needs(task, catalog, router)[0] if n.tempting}
+    assert "slack_post_message" in tempted
+    assert all(t.startswith("slack_") for t in tempted)
+
+
+def test_misses_are_listed_for_dev_templates_only() -> None:
+    assert "\n- 200 tools, " in needs_table("hard", [200], "dev", WordEmbedder())
+    held_out = needs_table("hard", [200], "test", WordEmbedder())
+    assert len(held_out.splitlines()) == 3
 
 
 def test_example_requests_bring_in_tools_described_in_other_words() -> None:

@@ -25,7 +25,7 @@ jobs:
           - name: hard checkers verified
             run: toolstorm verify --suite hard
           - name: extra hard checkers verified
-            run: toolstorm verify --suite hard-dev
+            run: toolstorm verify --suite hard-dev && toolstorm verify --suite hard-dev-2
           - name: reference agent, hard suite
             run: toolstorm run --model reference --suite hard --tools 50 1000
           - name: reference agent, 50 tools

@@ -3,6 +3,7 @@ from typing import Any
 
 import pytest
 
+from toolstorm.recall import split_of
 from toolstorm.runner.grid import Budget, run_grid
 from toolstorm.runner.models import ReferenceClient
 from toolstorm.tasks import Task, load_tasks
@@ -14,11 +15,12 @@ from toolstorm.tools.toolbox import CallRecord, Toolbox
 
 TASKS = load_tasks("hard")
 DEV = load_tasks("hard-dev")
+DEV2 = load_tasks("hard-dev-2")
 FULL = Catalog(tuple(all_tools("hard")))
 CORE = {t.id: t for t in load_tasks()}
 
 
-@pytest.mark.parametrize("suite", ["hard", "hard-dev"])
+@pytest.mark.parametrize("suite", ["hard", "hard-dev", "hard-dev-2"])
 def test_sixty_tasks_identical_on_every_load(suite: str) -> None:
     tasks = load_tasks(suite)
     assert len({t.id for t in tasks}) == len(tasks) == 60
@@ -26,9 +28,15 @@ def test_sixty_tasks_identical_on_every_load(suite: str) -> None:
         assert (a.id, a.prompt, a.gold, a.initial) == (b.id, b.prompt, b.gold, b.initial)
 
 
-@pytest.mark.parametrize("task", [*TASKS, *DEV], ids=lambda t: t.id)
+@pytest.mark.parametrize("task", [*TASKS, *DEV, *DEV2], ids=lambda t: t.id)
 def test_checker_accepts_reference_and_rejects_broken(task: Task) -> None:
     assert verify_task(task, FULL) == []
+
+
+def test_dev_templates_together_need_every_real_tool() -> None:
+    dev = [t for t in [*TASKS, *DEV, *DEV2] if split_of(t.template) == "dev"]
+    used = {c.tool for t in dev for c in t.gold}
+    assert {t.name for t in build_catalog(50, "hard").tools} <= used
 
 
 def test_tiers_are_nested_and_put_confusable_tools_first() -> None:
@@ -136,7 +144,9 @@ def test_near_names_never_clash_with_real_ones() -> None:
     assert len({t.name for t in FULL.tools}) == len(FULL.tools)
 
 
-@pytest.mark.parametrize(("suite", "tasks"), [("hard", TASKS), ("hard-dev", DEV)])
+@pytest.mark.parametrize(
+    ("suite", "tasks"), [("hard", TASKS), ("hard-dev", DEV), ("hard-dev-2", DEV2)]
+)
 def test_reference_agent_scores_perfectly(suite: str, tasks: list[Task], tmp_path: Path) -> None:
     results = run_grid(
         tasks, ReferenceClient, [1000], 1, tmp_path / "r.jsonl", Budget(0), lambda _: None,

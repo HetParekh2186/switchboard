@@ -106,13 +106,17 @@ def _report(args: argparse.Namespace) -> int:
 def _recall(args: argparse.Namespace) -> int:
     from switchboard.router import FastEmbedder
     from switchboard.router.rerank import OnnxReranker
-    from toolstorm.recall import recall_table
+    from toolstorm.recall import needs_table, recall_table
 
     found = OnnxReranker.found_in(args.reranker)
     if not found:
         print(f"no reranker in {args.reranker}: measuring without it (see train-reranker)")
     new_reranker = partial(OnnxReranker, args.reranker) if found else None
     embedder = FastEmbedder()
+    if args.runs:
+        reranker = new_reranker() if new_reranker else None
+        print(needs_table(args.suite, args.tools, args.split, embedder, reranker))
+        return 0
     print(recall_table(args.suite, args.tools, args.split, embedder, args.setups, new_reranker))
     return 0
 
@@ -196,6 +200,11 @@ def main(argv: list[str] | None = None) -> int:
     recall.add_argument("--split", default="dev", choices=["dev", "test"])
     recall.add_argument("--setups", nargs="+", metavar="NAME", help="default: all")
     recall.add_argument("--reranker", type=Path, default=RERANKER, help="folder of the model")
+    recall.add_argument(
+        "--runs",
+        action="store_true",
+        help="count tools that are missing when a run needs them; shown tools stay",
+    )
     recall.set_defaults(run=_recall)
 
     train = commands.add_parser("train-reranker", help="train on the cards, best with a GPU")

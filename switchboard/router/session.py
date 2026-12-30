@@ -34,15 +34,17 @@ class Session:
     def __init__(self, router: Router, task: str, per_step: int = 10, per_search: int = 5) -> None:
         self._router, self._task = router, task
         self._per_step, self._per_search = per_step, per_search
+        self._history: list[Step] = []
         self.shown: dict[str, ToolInfo] = {}
 
     def step(self, history: list[Step]) -> list[ToolInfo]:
         """Tools to add before the next step: the router's choice, without those shown before."""
+        self._history = list(history)
         return self._add(self._router.rank(self._task, history, self._per_step))
 
     def find(self, query: str) -> tuple[list[ToolInfo], list[ToolInfo]]:
         """Answers ``find_tools``: tools to add, and tools shown before that fit as well."""
-        found = self._router.find(query, self._task)
+        found = self._router.find(query, self._task, self._history)
         known = [t for t in found[: self._per_search] if t.name in self.shown]
         new = [t for t in found if t.name not in self.shown][: self._per_search]
         return self._add(new), known

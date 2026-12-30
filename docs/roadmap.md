@@ -217,6 +217,104 @@ target: 65 to 84 ms at p95 on a laptop CPU.
       point at 200 and 500 tools, down 0.9 at 1,000, which the dev templates didn't show. With six
       templates, changes of this size can come from one of them. The hard gate is now 1.7 points
       away.
+- [x] 12 more hard templates for dev (60 tasks, `--suite hard-dev-2`), since recall on the tuned
+      dev sets (97%) no longer predicted the held-out hard score (93%). They cover the 11 real tools
+      that no hard dev task needed before, often ask for an effect instead of naming the tool, and
+      are a set of their own.
+
+      First reading, with the router unchanged and the templates committed first (`165ac49`):
+
+      | Tools | All steps | First uses | Whole tasks |
+      |---|---|---|---|
+      | 50 | 92.0% | 84.1% | 58.3% |
+      | 200 | 89.6% | 79.2% | 45.0% |
+      | 500 | 88.7% | 77.4% | 40.0% |
+      | 1,000 | **86.7%** | 73.5% | 38.3% |
+
+      At 1,000 tools the router without the reranker gets 86.2% / 72.4%, and embedding-only
+      28.8% / 23.0%. p95 is 91 ms.
+
+      All 75 misses at 1,000 tools are first uses, from 8 of the 12 templates. In 55 of them the
+      missed tool ranked between 11 and 17, in the other 20 between 22 and 33. 45 are tools that
+      act, such as posting a message, where the first extra set mostly missed tools that read. Of the
+      11 newly covered tools only one is ever missed (merging a pull request).
+- [ ] Close the gap on `hard-dev-2` without losing recall on the other dev sets
+
+      First try, not adopted. Every other template of `hard-dev-2` was for choosing settings, the
+      other six for checking, measured once after the settings were committed (`411ffd7`). All steps
+      / first uses, before and after:
+
+      | Tools | Six for choosing | after | Six for checking | after |
+      |---|---|---|---|---|
+      | 50 | 87.3% / 74.1% | 89.1% / 77.8% | 96.6% / 93.2% | 96.6% / 93.2% |
+      | 200 | 87.0% / 73.3% | 90.9% / 81.5% | 92.1% / 84.5% | 89.7% / 79.7% |
+      | 500 | 85.5% / 70.4% | 89.1% / 77.8% | 91.7% / 83.8% | 90.3% / 81.1% |
+      | 1,000 | 81.9% / 63.0% | **89.1% / 77.8%** | 91.4% / 83.1% | **90.3% / 81.1%** |
+
+      The gain didn't carry over, so the router is unchanged. The losses are a few steps out of 290,
+      but no size gained. At 1,000 tools core and hard stayed the same and hard-dev gained 0.3
+      points. p95 rose by about 8% on hard and `hard-dev-2`.
+
+      - What `411ffd7` does: it never splits inside quotes, gives a sentence that names no server
+        those its line names, and lets the reranker read sentences of over 20 words in pieces.
+      - Rejected on the dev sets before that: pushing apart similar tools, a cost for each further
+        tool of a server, and a minimum number of places per server. Each cost recall on core, hard
+        or hard-dev. Keeping fewer used tools or giving the reranker 25 to 40 tools gained nothing.
+      - The six for checking have now been used once. The misses of all 12 had been looked at before
+        the split, so they were never fully unseen.
+- [x] Count the tools that are really missing in a run (`toolstorm recall --runs`). Recall@10 looks at
+      ten tools per step, but in a run every tool shown stays. So this counts, at the first use of
+      each tool in the reference solution, whether it was shown at that step or any before, and if
+      not, whether `find_tools` finds it. Dev templates, router unchanged, 1,000 tools:
+
+      | Set | First uses in the ten | On hand in a run | Runs with all on hand | Missing | Look-alike shown | Tools shown per run |
+      |---|---|---|---|---|---|---|
+      | core | 98.4% | 98.4% | 96.0% | 4 of 251 | 4 | 12.2 |
+      | hard | 92.7% | 96.0% | 80.0% | 6 of 150 | 0 | 16.2 |
+      | hard-dev | 94.1% | 94.8% | 75.0% | 15 of 290 | 10 | 15.3 |
+      | hard-dev-2 | 73.5% | **81.6%** | **46.7%** | 52 of 283 | 12 | 15.9 |
+
+      One search finds all 77 missing tools if it names the service and the action ("github update
+      issue"), and 57 of them if it names the action only. The other 20 are on
+      a service that only a page read during the run names: a search that names no service covers
+      those in the request, not those in the instructions found since. In 26 cases a look-alike on
+      the same service was on show, such as `slack_notify_user` without `slack_post_message`.
+
+      So keeping tools closes only part of the gap on `hard-dev-2`, and the rest depends on the
+      model: whether it searches, makes do with a look-alike, or gives up. No free measurement can
+      show that. Sets differ in how much they were tuned on; `hard-dev-2` is the only untuned one.
+- [x] Let `find_tools` also search the services named in instructions found during the run. A search
+      by action alone now finds all 77 missing tools above, up from 57. Nothing else in the table
+      changed. A task that names no service is still searched on all of them.
+- [x] What a model does when a tool is missing: Haiku 5.5, medium effort, one seed, all 60
+      `hard-dev-2` tasks at 1,000 tools (code at `a9d3b24`, $0.10). 47 of 60 tasks done (78%, 95%
+      interval 68 to 88%), 4,190 tokens per step, 16 tools shown and 0.67 searches per run.
+
+      | Tools of the reference solution | Runs | Done |
+      |---|---|---|
+      | the router offered all of them | 23 | 23 |
+      | Haiku found the rest with `find_tools` | 25 | 19 |
+      | at least one was never shown | 12 | 5 |
+
+      Of the 62 tools that the router hadn't offered first, Haiku found 49 by searching, did as
+      well without 5 (it wrote the whole file instead of appending), and never got 8.
+
+      The 13 failures, read one by one:
+      - 4 `free-up-a-day`: used `slack_schedule_message`, which was on show, and didn't search for
+        `slack_post_message`. The fifth run of this template searched and succeeded.
+      - 2 `let-a-customer-go`: one searched for updating rows only, wasn't offered the tool that
+        reads them, and stopped. The other never looked up the Stripe customer and used the
+        customer's Postgres number, so it missed a refund.
+      - 2 `let-a-customer-go`: the email lacks the words "account closed" that the page asks for.
+        One of them guessed the Stripe customer as well.
+      - 5 `pass-on-alerts`, with all tools on hand: Haiku kept "URGENT:" in the issue titles. The
+        task doesn't say whether that is part of the alert's text, so the wording is at fault. One
+        of them also changed the brackets.
+
+      So 6 of 13 failures come from a missing tool. There is no load-all run on these tasks yet, so
+      this says nothing about the target of staying within 5 points of the 50-tool score.
+- [ ] Say in `pass-on-alerts` whether "URGENT:" belongs to the text, and run it again
+- [ ] Run load-all with 50 tools on `hard-dev-2` to compare with
 - [x] `find_tools` fallback, and the router in the benchmark's runner (`toolstorm run --setup
       switchboard`, or `embedding-only`). The first request lists the router's ten tools and
       `find_tools`; tools picked later are appended in a system message and stay until the end of
@@ -300,7 +398,7 @@ Gate: an outsider reruns it.
   information than unrelated tasks would. Confidence intervals resample tasks, not templates, and
   are too narrow for that reason.
 - **Router scores depend on few templates.** Each half has 16 core and 6 hard ones, so a single
-  template moves the hard score by several points. The 12 extra hard ones help to choose settings,
+  template moves the hard score by several points. The 24 extra hard ones help to choose settings,
   but the reported hard score still rests on 6.
 - **The extra hard templates have had no hand check and no run with a model.** Their checkers are
   verified like all others. The same author wrote them and the router, before measuring.

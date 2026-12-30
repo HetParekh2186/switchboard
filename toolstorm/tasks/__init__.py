@@ -5,10 +5,12 @@ from __future__ import annotations
 import random
 
 import toolstorm.tasks.hard
-import toolstorm.tasks.hard_dev  # noqa: F401  (both register their templates)
+import toolstorm.tasks.hard_dev
+import toolstorm.tasks.hard_dev2  # noqa: F401  (all three register their templates)
 from toolstorm.tasks.fixtures import make_world
 from toolstorm.tasks.spec import GoldCall, Task, TaskTier
 from toolstorm.tasks.templates import (
+    HARD_DEV2_TEMPLATES,
     HARD_DEV_TEMPLATES,
     HARD_TEMPLATES,
     TEMPLATES,
@@ -17,8 +19,13 @@ from toolstorm.tasks.templates import (
 
 __all__ = ["CATALOG_OF", "GoldCall", "Task", "TaskTier", "load_tasks"]
 
-_TEMPLATES = {"core": TEMPLATES, "hard": HARD_TEMPLATES, "hard-dev": HARD_DEV_TEMPLATES}
-CATALOG_OF = {"core": "core", "hard": "hard", "hard-dev": "hard"}
+_TEMPLATES = {
+    "core": TEMPLATES,
+    "hard": HARD_TEMPLATES,
+    "hard-dev": HARD_DEV_TEMPLATES,
+    "hard-dev-2": HARD_DEV2_TEMPLATES,
+}
+CATALOG_OF = {"core": "core", "hard": "hard", "hard-dev": "hard", "hard-dev-2": "hard"}
 """The tool catalog each task set runs against."""
 
 

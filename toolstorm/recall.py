@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import json
 import time
+from collections import Counter
 from collections.abc import Callable, Iterable
+from copy import copy
 from dataclasses import dataclass, field, replace
 from functools import cache
 
@@ -20,6 +22,7 @@ from switchboard.router import (
     FastEmbedder,
     Router,
     RouterConfig,
+    Session,
     Step,
     ToolInfo,
 )
@@ -39,11 +42,14 @@ def tool_info(spec: ToolSpec) -> ToolInfo:
     return ToolInfo(spec.name, spec.description, spec.input_schema, spec.provider, read_only)
 
 
+EXTRA_DEV = ("hard-dev", "hard-dev-2")
+
+
 @cache
 def split_of(template: str) -> str:
     """Every other template of each suite, in order of definition, is for testing. The extra
     hard templates are all for development."""
-    if any(t.template == template for t in load_tasks("hard-dev")):
+    if any(t.template == template for s in EXTRA_DEV for t in load_tasks(s)):
         return "dev"
     for suite in ("core", "hard"):
         names = list(dict.fromkeys(t.template for t in load_tasks(suite)))
@@ -128,6 +134,64 @@ def measure(
         p50_ms=times[len(times) // 2],
         p95_ms=times[int(len(times) * 0.95)],
     )
+
+
+@dataclass(frozen=True)
+class Need:
+    """The first use of a tool in a run where shown tools stay, as they do for a real agent."""
+
+    task: str
+    template: str
+    tool: str
+    after: int
+    """Calls made before."""
+    on_hand: bool
+    """A correct tool was shown at this step or an earlier one."""
+    tempting: bool
+    """A look-alike was shown that is on the same service and also reads, or also acts."""
+    found: tuple[bool, ...]
+    """Whether ``find_tools`` finds it, for each of ``QUERIES``."""
+
+
+QUERIES = ("by description", "by service and action", "by action only")
+"""The tool's own description, which is the easiest search there is, "github update issue" and
+"update issue"."""
+
+
+def needs(task: Task, catalog: Catalog, router: Router) -> tuple[list[Need], int]:
+    """All first uses of a gold run, and how many tools it showed. What is missing gets added,
+    as if the agent had searched for it."""
+    session, found = Session(router, task.prompt), []
+
+    def right(among: Iterable[str], tool: str) -> bool:
+        specs = [s for name in among if (s := catalog.get(name))]
+        return any(s.canonical == tool and s.is_correct_form for s in specs)
+
+    for moment in moments(task):
+        session.step(list(moment.history))
+        if not moment.first_use:
+            continue
+        tool, shown = moment.tool, [s for n in session.shown if (s := catalog.get(n))]
+        on_hand = right(session.shown, tool)
+        spec = next(s for s in catalog.tools if s.name == tool)
+        reads = spec.tool_class is ToolClass.READ_ONLY
+        action = tool.removeprefix(f"{spec.provider}_").replace("_", " ")
+        by_query = []
+        for query in (spec.description, tool.replace("_", " "), action):
+            probe = copy(session)
+            probe.shown = dict(session.shown)
+            by_query.append(on_hand or right([t.name for t in probe.find(query)[0]], tool))
+        tempting = any(
+            not s.is_correct_form
+            and s.provider == spec.provider
+            and (s.tool_class is ToolClass.READ_ONLY) == reads
+            for s in shown
+        )
+        after = len(moment.history)
+        found.append(Need(task.id, task.template, tool, after, on_hand, tempting, tuple(by_query)))
+        if not on_hand:
+            session.shown |= {t.name: t for t in router.tools if t.name == tool}
+    return found, len(session.shown)
 
 
 def traces(tasks: Iterable[Task]) -> list[list[str]]:
@@ -223,3 +287,36 @@ def recall_table(
                 f"| {r.lookalikes:.2f} | {r.p50_ms:.1f} | {r.p95_ms:.1f} |"
             )
     return "\n".join(lines)
+
+
+def needs_table(
+    suite: str, sizes: list[int], split: str, embedder: Embedder, reranker: Reranker | None = None
+) -> str:
+    """Markdown: how often the full router leaves a run without a tool it needs, and what then."""
+    columns = ["tools", "on hand", "runs with all on hand", "missing", "look-alike shown instead"]
+    columns += [*(f"found {q}" for q in QUERIES), "tools shown per run"]
+    lines = ["| " + " | ".join(columns) + " |", "|" + "---|" * len(columns)]
+    tasks = [t for t in load_tasks(suite) if split_of(t.template) == split]
+    setup, missed = setups()["router"], []
+    for size in sizes:
+        catalog = build_catalog(size, CATALOG_OF[suite]).shuffled(0)
+        tools = [tool_info(s) for s in catalog.tools]
+        router = Router(tools, embedder, setup.config, setup.graph, setup.cards, reranker)
+        runs = [needs(t, catalog, router) for t in tasks]
+        every = [n for found, _ in runs for n in found]
+        missing = [n for n in every if not n.on_hand]
+        complete = sum(all(n.on_hand for n in found) for found, _ in runs)
+        cells = [
+            size,
+            f"{1 - len(missing) / len(every):.1%}",
+            f"{complete / len(runs):.1%}",
+            f"{len(missing)} of {len(every)}",
+            sum(n.tempting for n in missing),
+            *(sum(n.found[i] for n in missing) for i in range(len(QUERIES))),
+            f"{sum(shown for _, shown in runs) / len(runs):.1f}",
+        ]
+        lines.append("| " + " | ".join(map(str, cells)) + " |")
+        counts = Counter((n.template, n.tool) for n in missing)
+        missed += [f"- {size} tools, {t}: {tool}, {n} times" for (t, tool), n in counts.items()]
+    # Which held-out tools are missed must stay unknown.
+    return "\n".join([*lines, *(["", *missed] if missed and split == "dev" else [])])
