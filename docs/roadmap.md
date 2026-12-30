@@ -313,8 +313,27 @@ target: 65 to 84 ms at p95 on a laptop CPU.
 
       So 6 of 13 failures come from a missing tool. There is no load-all run on these tasks yet, so
       this says nothing about the target of staying within 5 points of the 50-tool score.
-- [ ] Say in `pass-on-alerts` whether "URGENT:" belongs to the text, and run it again
-- [ ] Run load-all with 50 tools on `hard-dev-2` to compare with
+- [x] Say in `pass-on-alerts` that "URGENT" isn't part of the text, and run it again: 4 of 5 done,
+      up from 0. The fifth moved the area to the front, "[emails] Queue keeps growing".
+- [x] Compare with load-all and 50 tools on `hard-dev-2`. Haiku 5.5, medium effort, one seed, 60
+      tasks (new runs at `ece8e69`, $0.10; the other 55 router runs are those above):
+
+      | Setup | Tools | Tasks done | Without the exact words | Tokens per step | Cost per run |
+      |---|---|---|---|---|---|
+      | load-all | 50 | 55 (91.7%) | 60 (100%) | 9,110 | $0.0015 |
+      | switchboard | 1,000 | 51 (85.0%) | 53 (88.3%) | 4,150 | $0.0016 |
+
+      The gap is 6.7 points, and the target is 5. It is really wider. All five load-all failures are
+      `let-a-customer-go` runs that did everything right but wrote "your account has been closed"
+      where the page asks for the words "account closed". That hides two runs where the router's
+      missing tools did harm. "Without the exact words" counts the runs that failed only on this
+      phrase as done, and there the gap is 11.7 points: 4 runs scheduled a Slack message instead of
+      posting it, 2 lacked tools for `let-a-customer-go`, and 1 is the `pass-on-alerts` run above.
+
+      Resampling the 12 templates puts the 6.7 points anywhere from 22 behind to 3 ahead, so one
+      seed doesn't settle the size of the gap.
+- [ ] Decide whether `let-a-customer-go` should accept "your account has been closed"
+- [ ] Show `slack_post_message` when `slack_schedule_message` is shown, and the like
 - [x] `find_tools` fallback, and the router in the benchmark's runner (`toolstorm run --setup
       switchboard`, or `embedding-only`). The first request lists the router's ten tools and
       `find_tools`; tools picked later are appended in a system message and stay until the end of
