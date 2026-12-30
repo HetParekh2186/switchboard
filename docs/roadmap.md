@@ -332,8 +332,26 @@ target: 65 to 84 ms at p95 on a laptop CPU.
 
       Resampling the 12 templates puts the 6.7 points anywhere from 22 behind to 3 ahead, so one
       seed doesn't settle the size of the gap.
-- [ ] Decide whether `let-a-customer-go` should accept "your account has been closed"
-- [ ] Show `slack_post_message` when `slack_schedule_message` is shown, and the like
+- [x] Let `let-a-customer-go` accept "your account has been closed". The recorded Haiku runs scored
+      again: load-all with 50 tools 60 of 60, the router as it was then 53 of 60. So the gap to
+      close is **11.7 points**, not 6.7.
+- [x] Show the plain counterpart of a tool next to it, such as `slack_post_message` next to
+      `slack_schedule_message`: a tool on the same server whose name ends in the same word and that
+      needs the same parameters but offers fewer. That gives 31 of 1,000 tools a counterpart.
+      Dev templates, 1,000 tools, without and with it:
+
+      | Set | Recall@10 | First uses in the ten | On hand in a run | Runs with all on hand |
+      |---|---|---|---|---|
+      | core | 99.5% (same) | 98.4% (same) | 98.4% (same) | 96.0% (same) |
+      | hard | 97.4% (same) | 92.7% (same) | 96.0% (same) | 80.0% (same) |
+      | hard-dev | 97.5% (same) | 94.1% (same) | 94.8% (same) | 75.0% (same) |
+      | hard-dev-2 | 87.6 → 88.7% | 75.3 → 77.4% | 81.6 → 83.4% | 46.7 → 55.0% |
+
+      The whole gain is one template, `free-up-a-day`, whose failures suggested the rule. So this
+      shows that it does no harm, not that it helps on new tasks. No model has run with it yet.
+      It adds no time that can be measured, but p95 on `hard-dev-2` was 136 to 169 ms on this day,
+      with and without it. Before it was 91 to 111 ms, on the same laptop.
+- [ ] Measure p95 again on a quiet machine: the target is under 100 ms
 - [x] `find_tools` fallback, and the router in the benchmark's runner (`toolstorm run --setup
       switchboard`, or `embedding-only`). The first request lists the router's ten tools and
       `find_tools`; tools picked later are appended in a system message and stay until the end of

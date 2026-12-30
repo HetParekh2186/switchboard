@@ -236,6 +236,7 @@ def setups() -> dict[str, Setup]:
         "+ cards": Setup(full, graph, load_cards()),
         "- reranker": Setup(full, graph, rerank=False),
         "- families": Setup(replace(full, families=False), graph),
+        "- counterparts": Setup(replace(full, counterparts=False), graph),
         "- results": Setup(replace(full, results=False), graph),
         "- lookups": Setup(replace(full, lookups=0.0), graph),
         "- graph": Setup(full, CoUsageGraph()),

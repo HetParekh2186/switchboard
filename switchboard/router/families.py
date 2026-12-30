@@ -55,3 +55,21 @@ def families(tools: list[ToolInfo], embedder: Embedder) -> tuple[list[int], list
                 place[index], plainest[index] = size[family], family
                 size[family] += 1
     return place, plainest
+
+
+def counterparts(tools: list[ToolInfo], place: list[int]) -> list[list[int]]:
+    """For each tool, the plainer tools for the same kind of thing, such as ``post_message``
+    for ``schedule_message``: on the same server, with a name that ends in the same word, and
+    with the same required parameters but fewer in all. Only the plainest version of each
+    counts, so ``place`` comes from ``families``."""
+    alike: dict[tuple[str, bool, str, tuple[str, ...]], list[int]] = defaultdict(list)
+    for index, tool in enumerate(tools):
+        required = tuple(sorted(tool.input_schema.get("required", [])))
+        thing = " ".join(tool.own_words[-1:])
+        alike[tool.server, tool.read_only, thing, required].append(index)
+    found: list[list[int]] = [[] for _ in tools]
+    for (*_, required), group in alike.items():
+        for index in group if required else []:
+            takes = _parameters(tools[index])
+            found[index] = [i for i in group if not place[i] and _parameters(tools[i]) < takes]
+    return found

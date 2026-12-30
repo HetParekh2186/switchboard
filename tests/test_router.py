@@ -7,7 +7,7 @@ import numpy as np
 import switchboard
 from switchboard.router import CoUsageGraph, Router, RouterConfig, Step, ToolInfo
 from switchboard.router.cards import ToolCard, card_key
-from switchboard.router.families import families
+from switchboard.router.families import counterparts, families
 from switchboard.router.lookups import follow_ups, lookups
 from switchboard.router.router import instructions, parts
 from switchboard.router.search import BM25, Scores, reciprocal_ranks
@@ -255,3 +255,35 @@ def test_example_requests_bring_in_tools_described_in_other_words() -> None:
     with_cards = Router(TOOLS, WordEmbedder(), config, cards={card_key(TOOLS[5]): card})
     assert names(with_cards, task)[0] == "chat_add_reaction"
     assert names(Router(TOOLS, WordEmbedder(), config), task)[0] != "chat_add_reaction"
+
+
+def test_counterparts_are_plainer_tools_for_the_same_kind_of_thing() -> None:
+    tools = [
+        tool("chat_schedule_message", "Send it at a set time.", "channel_id", "text", "send_at"),
+        tool("chat_post_message", "Post a message.", "channel_id", "text"),
+        tool("chat_post_message_v2", "Post a message.", "channel_id", "text", "confirm"),
+        tool("chat_archive_message", "Archive a message.", "message_id"),
+        tool("chat_read_message", "Read it.", "channel_id", read_only=True),
+        tool("chat_rename_channel", "Rename a channel.", "channel_id"),
+        tool("mail_post_message", "Post a message.", "channel_id"),
+    ]
+    found = counterparts(tools, families(tools, WordEmbedder())[0])
+    assert [[tools[i].name for i in f] for f in found] == [
+        ["chat_post_message"], [], [], [], [], [], []
+    ]  # fmt: skip
+
+
+def test_the_plain_counterpart_is_shown_next_to_a_special_tool() -> None:
+    tools = [
+        *TOOLS,
+        tool("chat_schedule_note", "Put a note in chat at a set time.", "room_id", "send_at"),
+        tool("chat_put_file", "Put a file in chat.", "file_id"),
+        tool("chat_pin_note", "Fasten it.", "room_id"),
+    ]
+    task = "Put a file in chat. Put a note in chat at noon."
+    off = names(Router(tools, WordEmbedder(), RouterConfig(counterparts=False)), task)
+    on = names(Router(tools, WordEmbedder()), task)
+    assert off.index("chat_pin_note") > off.index("chat_schedule_note") + 1
+    assert on.index("chat_pin_note") == on.index("chat_schedule_note") + 1
+    assert sorted(on) == sorted(off)
+    assert [n for n in on if n != "chat_pin_note"] == [n for n in off if n != "chat_pin_note"]

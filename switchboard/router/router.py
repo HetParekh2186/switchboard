@@ -12,7 +12,7 @@ import numpy as np
 
 from switchboard.router.cards import ToolCard, card_key
 from switchboard.router.cousage import CoUsageGraph
-from switchboard.router.families import families
+from switchboard.router.families import counterparts, families
 from switchboard.router.lookups import follow_ups, lookups
 from switchboard.router.rerank import Reranker
 from switchboard.router.search import BM25, Dense, Embedder, Scores, reciprocal_ranks
@@ -39,6 +39,9 @@ class RouterConfig:
     families: bool = True
     """Show the plainest version of each tool before any other version, and none at all of a
     tool that is already shown because the run has used it."""
+    counterparts: bool = True
+    """Next to a new tool, show the best plainer one for the same kind of thing. Otherwise an
+    agent that sees only ``schedule_message`` may use it to post a message."""
     results: bool = True
     """Also search for the instructions found in recent results."""
     lookups: float = 0.8
@@ -146,6 +149,7 @@ class Router:
         if self.config.families:
             place, plainest = families(tools, embedder)
         self._place, self._plainest = np.array(place), np.array(plainest)
+        self._counterparts = counterparts(tools, place)
         self._read_only = np.array([t.read_only for t in tools])
         server_of = np.array([t.server for t in tools])
         self._tools_on = {str(s): server_of == s for s in dict.fromkeys(server_of)}
@@ -165,6 +169,8 @@ class Router:
             score = self._score(task, history)
             score = score - 10.0 * np.isin(self._plainest, self._plainest[kept])
         order = self._order(score, task, history, kept)
+        if self.config.search and self.config.counterparts:
+            order = self._with_counterparts(order, k)
         return [self.tools[i] for i in (kept + order)[:k]]
 
     def find(self, query: str, task: str = "", history: list[Step] | None = None) -> list[ToolInfo]:
@@ -182,6 +188,16 @@ class Router:
             match = self._search(parts(query), named)
             score = match - 10.0 * (self._place > 0)
         return [self.tools[i] for i in self._order(score, query, [], []) if match[i] > 0]
+
+    def _with_counterparts(self, order: list[int], k: int) -> list[int]:
+        """Moves the best counterpart of each of the first ``k`` tools up to follow it."""
+        rank = {index: position for position, index in enumerate(order)}
+        found: dict[int, None] = {}
+        for index in order[:k]:
+            found[index] = None
+            if plainer := [i for i in self._counterparts[index] if i in rank]:
+                found[min(plainer, key=rank.__getitem__)] = None
+        return [*found, *(i for i in order if i not in found)]
 
     def _order(self, score: Scores, task: str, history: list[Step], kept: list[int]) -> list[int]:
         """Every tool but the kept ones by score, after the reranker's look at the best."""
