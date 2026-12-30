@@ -286,6 +286,35 @@ target: 65 to 84 ms at p95 on a laptop CPU.
 - [x] Let `find_tools` also search the services named in instructions found during the run. A search
       by action alone now finds all 77 missing tools above, up from 57. Nothing else in the table
       changed. A task that names no service is still searched on all of them.
+- [x] What a model does when a tool is missing: Haiku 5.5, medium effort, one seed, all 60
+      `hard-dev-2` tasks at 1,000 tools (code at `a9d3b24`, $0.10). 47 of 60 tasks done (78%, 95%
+      interval 68 to 88%), 4,190 tokens per step, 16 tools shown and 0.67 searches per run.
+
+      | Tools of the reference solution | Runs | Done |
+      |---|---|---|
+      | the router offered all of them | 23 | 23 |
+      | Haiku found the rest with `find_tools` | 25 | 19 |
+      | at least one was never shown | 12 | 5 |
+
+      Of the 62 tools that the router hadn't offered first, Haiku found 49 by searching, did as
+      well without 5 (it wrote the whole file instead of appending), and never got 8.
+
+      The 13 failures, read one by one:
+      - 4 `free-up-a-day`: used `slack_schedule_message`, which was on show, and didn't search for
+        `slack_post_message`. The fifth run of this template searched and succeeded.
+      - 2 `let-a-customer-go`: one searched for updating rows only, wasn't offered the tool that
+        reads them, and stopped. The other never looked up the Stripe customer and used the
+        customer's Postgres number, so it missed a refund.
+      - 2 `let-a-customer-go`: the email lacks the words "account closed" that the page asks for.
+        One of them guessed the Stripe customer as well.
+      - 5 `pass-on-alerts`, with all tools on hand: Haiku kept "URGENT:" in the issue titles. The
+        task doesn't say whether that is part of the alert's text, so the wording is at fault. One
+        of them also changed the brackets.
+
+      So 6 of 13 failures come from a missing tool. There is no load-all run on these tasks yet, so
+      this says nothing about the target of staying within 5 points of the 50-tool score.
+- [ ] Say in `pass-on-alerts` whether "URGENT:" belongs to the text, and run it again
+- [ ] Run load-all with 50 tools on `hard-dev-2` to compare with
 - [x] `find_tools` fallback, and the router in the benchmark's runner (`toolstorm run --setup
       switchboard`, or `embedding-only`). The first request lists the router's ten tools and
       `find_tools`; tools picked later are appended in a system message and stay until the end of
