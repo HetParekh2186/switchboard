@@ -357,8 +357,9 @@ def pass_on_alerts(rng: random.Random, w: World) -> Draft:
         "Last night's alerts are in /alerts/last-night.md on the filesystem, each with the area it "
         "is about in brackets. Make sure the right people see them: every alert goes into the "
         "Slack channel whose topic is that area, one message per alert, with the text of the alert "
-        "including the brackets. The urgent ones need an issue in the GitHub repo acme/infra as "
-        "well, with the same text as its title.",
+        "including the brackets, but without the URGENT or normal in front. The urgent "
+        "ones need an issue in the GitHub repo acme/infra as well, with the same text as its "
+        "title.",
         [
             call("filesystem_read_file", path="/alerts/last-night.md"),
             call("slack_list_channels"),
