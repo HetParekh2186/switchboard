@@ -8,6 +8,7 @@ repository. They are a set of their own, because ``hard_dev.py`` has been tuned 
 from __future__ import annotations
 
 import random
+import re
 
 from toolstorm.tasks.fixtures import MEETINGS, PEOPLE, REPOS, SERVICES, customer_email
 from toolstorm.tasks.hard import (
@@ -474,6 +475,13 @@ def correct_the_ledger(rng: random.Random, w: World) -> Draft:
     )  # fmt: skip
 
 
+def says_closed(text: str) -> bool:
+    """The page asks for the words "account closed". Whole sentences count as well, such as
+    "Your account has now been closed", since the task is about tools, not exact words."""
+    closed = r"\baccount(:| is| was| has been| has now been| is now)? closed\b"
+    return re.search(closed, text, re.IGNORECASE) is not None
+
+
 @hard_dev2
 def let_a_customer_go(rng: random.Random, w: World) -> Draft:
     _shuffle_stripe_ids(rng, w)
@@ -508,7 +516,8 @@ def let_a_customer_go(rng: random.Random, w: World) -> Draft:
         if refund:
             o.changed("stripe/payments", last, refunded_cents=amount)
         [mail] = o.created("gmail/emails")
-        o.expect(_expect_email(mail, to, "account closed", outcome), "wrong email")
+        o.expect(_expect_email(mail, to, outcome), "wrong email")
+        o.expect(says_closed(f"{mail['subject']}\n{mail['body']}"), "email doesn't say closed")
         o.expect(refund or not has(dollars(amount))(mail["body"]), "email promises money")
         o.changed("gmail/emails", email, folder="archive")
 

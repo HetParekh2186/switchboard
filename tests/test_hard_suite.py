@@ -155,3 +155,19 @@ def test_reference_agent_scores_perfectly(suite: str, tasks: list[Task], tmp_pat
     assert len(results) == 60
     assert all(r.success and r.selection == 1 and r.arguments == 1 for r in results)
     assert not any(r.wrong_tool_calls or r.duplicate_effects for r in results)
+
+
+@pytest.mark.parametrize(
+    ("text", "closed"),
+    [
+        ("Account closed: no refund", True),
+        ("Your account has been closed.", True),
+        ("Your account is closed", True),
+        ("Your account has not been closed", False),
+        ("Re: Closing our account\nWe are on it", False),
+    ],
+)
+def test_closing_an_account_may_be_said_in_a_sentence(text: str, closed: bool) -> None:
+    from toolstorm.tasks.hard_dev2 import says_closed
+
+    assert says_closed(text) == closed
