@@ -351,6 +351,26 @@ target: 65 to 84 ms at p95 on a laptop CPU.
       shows that it does no harm, not that it helps on new tasks. No model has run with it yet.
       It adds no time that can be measured, but p95 on `hard-dev-2` was 136 to 169 ms on this day,
       with and without it. Before it was 91 to 111 ms, on the same laptop.
+- [x] Run Haiku with the counterparts (code at `5a385d6`, same 60 tasks and settings, $0.10):
+
+      | Setup | Tools | Tasks done | Tokens per step |
+      |---|---|---|---|
+      | load-all | 50 | 60 (100%) | 9,110 |
+      | switchboard, before | 1,000 | 53 (88.3%) | 4,150 |
+      | switchboard, with counterparts | 1,000 | 57 (95.0%) | 4,150 |
+
+      All five `free-up-a-day` runs now post the message, up from one. `pass-on-alerts` gained one
+      run and `let-a-customer-go` lost one; the rule touches neither, so that is chance. The gap is
+      5.0 points, right at the target, but on tasks that the rule was made from and with one seed.
+      That doesn't count as meeting the target: it takes new templates.
+
+      The three failures are all `let-a-customer-go`. `stripe_get_customer` was never shown, and
+      Haiku didn't search for it. In two runs it took the customer's Postgres number for the Stripe
+      ID and refunded another customer's payment. In the third it had no tool to read rows and gave
+      up halfway.
+- [ ] Show the tool that looks up an ID next to a tool that needs one, such as `stripe_get_customer`
+      next to `stripe_list_payments`, if nothing shown so far can
+- [ ] Measure the result on new hard templates, written before looking at any router output
 - [ ] Measure p95 again on a quiet machine: the target is under 100 ms
 - [x] `find_tools` fallback, and the router in the benchmark's runner (`toolstorm run --setup
       switchboard`, or `embedding-only`). The first request lists the router's ten tools and
