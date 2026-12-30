@@ -283,7 +283,9 @@ target: 65 to 84 ms at p95 on a laptop CPU.
       So keeping tools closes only part of the gap on `hard-dev-2`, and the rest depends on the
       model: whether it searches, makes do with a look-alike, or gives up. No free measurement can
       show that. Sets differ in how much they were tuned on; `hard-dev-2` is the only untuned one.
-- [ ] Let `find_tools` also search the services named in instructions found during the run
+- [x] Let `find_tools` also search the services named in instructions found during the run. A search
+      by action alone now finds all 77 missing tools above, up from 57. Nothing else in the table
+      changed. A task that names no service is still searched on all of them.
 - [x] `find_tools` fallback, and the router in the benchmark's runner (`toolstorm run --setup
       switchboard`, or `embedding-only`). The first request lists the router's ten tools and
       `find_tools`; tools picked later are appended in a system message and stay until the end of

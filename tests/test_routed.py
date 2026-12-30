@@ -58,6 +58,34 @@ def test_find_uses_the_agents_words_and_falls_back_to_the_tasks_servers() -> Non
     assert router.find("zebra quartz") == []
 
 
+def test_find_also_covers_services_named_in_instructions_found_during_the_run() -> None:
+    router, query = Router(TOOLS, WordEmbedder()), "look up a customer by email"
+    page = json.dumps({"text": "Before you close it, check the customer's payments in pay."})
+    read, failed = Step("files_read_file", page), Step("files_read_file", page, ok=False)
+
+    def servers(task: str, *history: Step) -> set[str]:
+        return {t.server for t in router.find(query, task, list(history))}
+
+    assert "pay" not in servers("Follow the page in files")
+    assert "pay" in servers("Follow the page in files", read)
+    assert "pay" not in servers("Follow the page in files", failed)
+    # A task that names no service searches them all, whatever a page mentions.
+    assert servers("Follow the page", read) == servers("Follow the page")
+    # A service in the query still decides alone.
+    assert {t.server for t in router.find("post a message in chat", "Use files", [read])} == {
+        "chat"
+    }
+
+
+def test_session_searches_with_what_the_run_has_found() -> None:
+    session = Session(Router(TOOLS, WordEmbedder()), "Follow the page in files", per_step=1)
+    page = json.dumps({"text": "Before you close it, check the customer's payments in pay."})
+    session.step([])
+    assert "pay_get_customer" not in {t.name for t in session.find("look up a customer")[0]}
+    session.step([Step("files_read_file", page)])
+    assert "pay_get_customer" in {t.name for t in session.find("look up a customer")[0]}
+
+
 def test_session_only_ever_adds_tools() -> None:
     session = Session(Router(TOOLS, WordEmbedder()), "Post a message in chat", per_step=2)
     first = session.step([])

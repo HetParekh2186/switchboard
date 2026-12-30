@@ -167,13 +167,18 @@ class Router:
         order = self._order(score, task, history, kept)
         return [self.tools[i] for i in (kept + order)[:k]]
 
-    def find(self, query: str, task: str = "") -> list[ToolInfo]:
-        """All tools that fit a search in the agent's own words, best first. If the query
-        names no server, only those that the task names are searched."""
+    def find(self, query: str, task: str = "", history: list[Step] | None = None) -> list[ToolInfo]:
+        """All tools that fit a search in the agent's own words, best first. If the query names
+        no server, only those named by the task or by instructions found so far are searched.
+        If the task names none either, that is every server."""
         if not self.config.search:
             score = match = self._dense.scores([query])[0]
         else:
-            named = self._named_servers(query) or self._named_servers(task)
+            named = self._named_servers(query)
+            if not named and (named := self._named_servers(task)):
+                for step in history or [] if self.config.results else []:
+                    for text in instructions(step.result) if step.ok else []:
+                        named += self._named_servers(text)
             match = self._search(parts(query), named)
             score = match - 10.0 * (self._place > 0)
         return [self.tools[i] for i in self._order(score, query, [], []) if match[i] > 0]

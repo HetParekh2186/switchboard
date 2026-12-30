@@ -11,6 +11,7 @@ import json
 import time
 from collections import Counter
 from collections.abc import Callable, Iterable
+from copy import copy
 from dataclasses import dataclass, field, replace
 from functools import cache
 
@@ -177,7 +178,7 @@ def needs(task: Task, catalog: Catalog, router: Router) -> tuple[list[Need], int
         action = tool.removeprefix(f"{spec.provider}_").replace("_", " ")
         by_query = []
         for query in (spec.description, tool.replace("_", " "), action):
-            probe = Session(router, task.prompt)
+            probe = copy(session)
             probe.shown = dict(session.shown)
             by_query.append(on_hand or right([t.name for t in probe.find(query)[0]], tool))
         tempting = any(
