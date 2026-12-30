@@ -262,6 +262,28 @@ target: 65 to 84 ms at p95 on a laptop CPU.
         or hard-dev. Keeping fewer used tools or giving the reranker 25 to 40 tools gained nothing.
       - The six for checking have now been used once. The misses of all 12 had been looked at before
         the split, so they were never fully unseen.
+- [x] Count the tools that are really missing in a run (`toolstorm recall --runs`). Recall@10 looks at
+      ten tools per step, but in a run every tool shown stays. So this counts, at the first use of
+      each tool in the reference solution, whether it was shown at that step or any before, and if
+      not, whether `find_tools` finds it. Dev templates, router unchanged, 1,000 tools:
+
+      | Set | First uses in the ten | On hand in a run | Runs with all on hand | Missing | Look-alike shown | Tools shown per run |
+      |---|---|---|---|---|---|---|
+      | core | 98.4% | 98.4% | 96.0% | 4 of 251 | 4 | 12.2 |
+      | hard | 92.7% | 96.0% | 80.0% | 6 of 150 | 0 | 16.2 |
+      | hard-dev | 94.1% | 94.8% | 75.0% | 15 of 290 | 10 | 15.3 |
+      | hard-dev-2 | 73.5% | **81.6%** | **46.7%** | 52 of 283 | 12 | 15.9 |
+
+      One search finds all 77 missing tools if it names the service and the action ("github update
+      issue"), and 57 of them if it names the action only. The other 20 are on
+      a service that only a page read during the run names: a search that names no service covers
+      those in the request, not those in the instructions found since. In 26 cases a look-alike on
+      the same service was on show, such as `slack_notify_user` without `slack_post_message`.
+
+      So keeping tools closes only part of the gap on `hard-dev-2`, and the rest depends on the
+      model: whether it searches, makes do with a look-alike, or gives up. No free measurement can
+      show that. Sets differ in how much they were tuned on; `hard-dev-2` is the only untuned one.
+- [ ] Let `find_tools` also search the services named in instructions found during the run
 - [x] `find_tools` fallback, and the router in the benchmark's runner (`toolstorm run --setup
       switchboard`, or `embedding-only`). The first request lists the router's ten tools and
       `find_tools`; tools picked later are appended in a system message and stay until the end of

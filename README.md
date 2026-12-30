@@ -62,6 +62,7 @@ This runs locally, without a language model. The first run downloads a small emb
 ```sh
 pip install -e ".[dev,router]"
 toolstorm recall --suite hard --tools 50 1000
+toolstorm recall --suite hard --runs    # tools still missing when a run needs them
 ```
 
 To add the reranker, train it first. It takes about 25 minutes on a laptop GPU. Without it, `recall`
